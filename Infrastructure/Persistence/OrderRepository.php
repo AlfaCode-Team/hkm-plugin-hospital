@@ -1,0 +1,337 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\Infrastructure\Persistence;
+
+use Plugins\Hospital\Application\Context\WriteStamp;
+
+/**
+ * Everything a doctor ORDERS and somebody else then DOES: lab orders and their
+ * results (5.4), procedure orders (5.5), prescriptions and their items (FR-3.6,
+ * FR-8.1).
+ *
+ * The three share one shape — ordered here, performed there, charged on the
+ * visit's bill — and one invariant that is easy to get wrong separately in
+ * three places: the ORDER is what is billed, and it is billed WHEN IT IS
+ * ORDERED (4.1 step 4: "Lab tests are billed when ordered"), not when it is
+ * done. A patient who pays and leaves before the sample is taken has still been
+ * charged, which is what the hospital intends.
+ */
+final class OrderRepository extends HospitalRepository
+{
+    protected function table(): string
+    {
+        return 'hms_lab_orders';
+    }
+
+    // ── Laboratory (FR-4.1 … FR-4.6) ─────────────────────────────────────────
+
+    /**
+     * FR-4.1: "a queue of ordered tests with patient, test, requesting doctor
+     * and time".
+     *
+     * @param  list<string> $statuses
+     * @return list<array<string, mixed>>
+     */
+    public function labQueue(?string $branchId, array $statuses, int $limit = 100): array
+    {
+        return $this->guard('read the lab queue', function () use ($branchId, $statuses, $limit): array {
+            [$where, $params]      = $this->liveIn($branchId, 'o');
+            [$names, $statusParams] = self::inClause('st', $statuses);
+
+            $rows = $this->db->query(
+                'SELECT o.*, p.patient_no, p.full_name AS patient_name, p.sex, p.age_years, v.visit_no'
+                . ' FROM hms_lab_orders o'
+                . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
+                . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
+                . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')'
+                . ' ORDER BY o.ordered_at ASC, o.id ASC' . $this->dialect()->page($limit),
+                $params + $statusParams,
+            );
+
+            return self::normaliseAll($rows, [], ['age_years']);
+        });
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findLabOrder(string $id, ?string $branchId): ?array
+    {
+        return $this->guard('read a lab order', function () use ($id, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId, 'o');
+
+            $row = $this->db->queryOne(
+                'SELECT o.*, p.patient_no, p.full_name AS patient_name, v.visit_no'
+                . ' FROM hms_lab_orders o'
+                . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
+                . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
+                . ' WHERE o.id = :id AND ' . $where,
+                $params + ['id' => $id],
+            );
+
+            return $row === null ? null : self::normalise($row);
+        });
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function labOrdersFor(string $visitId): array
+    {
+        return $this->guard('read a visit\'s lab orders', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_lab_orders WHERE visit_id = :visit AND is_voided = :live'
+                . ' ORDER BY ordered_at ASC',
+                ['visit' => $visitId, 'live' => 0],
+            ),
+        ));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insertLabOrder(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('order a lab test', fn() => $this->insertRow($columns, $stamp, 'hms_lab_orders'));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function updateLabOrder(string $id, array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('update a lab order', fn() => $this->updateRow($id, $columns, $stamp, 'hms_lab_orders'));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function resultsFor(string $labOrderId): array
+    {
+        return $this->guard('read lab results', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_lab_results WHERE lab_order_id = :order AND is_voided = :live'
+                . ' ORDER BY entered_at ASC, id ASC',
+                ['order' => $labOrderId, 'live' => 0],
+            ),
+            ['is_abnormal'],
+        ));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insertResult(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('record a lab result', fn() => $this->insertRow($columns, $stamp, 'hms_lab_results'));
+    }
+
+    /**
+     * Supersede the results of an order before writing new ones.
+     *
+     * FR-9.8's principle applied to clinical data: a corrected result does not
+     * overwrite the first one, it voids it and appends. The old value stays
+     * readable, with who entered it and when — which is the only way to answer
+     * "what did the doctor see when they prescribed this?"
+     */
+    public function voidResultsOf(string $labOrderId, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('supersede lab results', fn(): int => $this->voidWhere(
+            'lab_order_id = :order',
+            ['order' => $labOrderId],
+            $reason,
+            $stamp,
+            'hms_lab_results',
+        ));
+    }
+
+    /** 8.2, lab statistics: tests done per test and per technician. */
+    public function labStatistics(?string $branchId, string $from, string $to): array
+    {
+        return $this->guard('read lab statistics', function () use ($branchId, $from, $to): array {
+            [$where, $params]       = $this->liveIn($branchId);
+            [$aliased, $aliasParams] = $this->liveIn($branchId, 'o');
+
+            $byTest = $this->db->query(
+                'SELECT test_name, COUNT(*) AS total FROM hms_lab_orders WHERE ' . $where
+                . ' AND status = :done AND completed_at >= :from AND completed_at < :to'
+                . ' GROUP BY test_name ORDER BY total DESC',
+                $params + ['done' => 'done', 'from' => $from, 'to' => $to],
+            );
+
+            // Aliased separately rather than rewriting the clause above with
+            // str_replace: patching SQL with a string search is how a column
+            // called `branch_id_old` silently becomes `o.branch_id_old`.
+            $byTechnician = $this->db->query(
+                'SELECT o.completed_by, u.full_name, COUNT(*) AS total FROM hms_lab_orders o'
+                . ' LEFT JOIN hms_users u ON u.id = o.completed_by'
+                . ' WHERE ' . $aliased
+                . ' AND o.status = :done AND o.completed_at >= :from AND o.completed_at < :to'
+                . ' GROUP BY o.completed_by, u.full_name ORDER BY total DESC',
+                $aliasParams + ['done' => 'done', 'from' => $from, 'to' => $to],
+            );
+
+            return [
+                'byTest'       => array_map(static fn(array $r): array => [
+                    'test'  => (string) $r['test_name'],
+                    'total' => (int) $r['total'],
+                ], $byTest),
+                'byTechnician' => array_map(static fn(array $r): array => [
+                    'userId' => $r['completed_by'] === null ? null : (string) $r['completed_by'],
+                    'name'   => (string) ($r['full_name'] ?? 'Unknown'),
+                    'total'  => (int) $r['total'],
+                ], $byTechnician),
+            ];
+        });
+    }
+
+    // ── Procedures (5.5) ─────────────────────────────────────────────────────
+
+    /** @return list<array<string, mixed>> */
+    public function procedureQueue(?string $branchId, array $statuses, int $limit = 100): array
+    {
+        return $this->guard('read the procedures queue', function () use ($branchId, $statuses, $limit): array {
+            [$where, $params]       = $this->liveIn($branchId, 'o');
+            [$names, $statusParams] = self::inClause('st', $statuses);
+
+            $rows = $this->db->query(
+                'SELECT o.*, p.patient_no, p.full_name AS patient_name, v.visit_no'
+                . ' FROM hms_procedure_orders o'
+                . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
+                . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
+                . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')'
+                . ' ORDER BY o.ordered_at ASC' . $this->dialect()->page($limit),
+                $params + $statusParams,
+            );
+
+            return self::normaliseAll($rows);
+        });
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findProcedureOrder(string $id, ?string $branchId): ?array
+    {
+        return $this->guard('read a procedure order', function () use ($id, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId);
+
+            $row = $this->db->queryOne(
+                'SELECT * FROM hms_procedure_orders WHERE id = :id AND ' . $where,
+                $params + ['id' => $id],
+            );
+
+            return $row === null ? null : self::normalise($row);
+        });
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function procedureOrdersFor(string $visitId): array
+    {
+        return $this->guard('read a visit\'s procedures', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_procedure_orders WHERE visit_id = :visit AND is_voided = :live'
+                . ' ORDER BY ordered_at ASC',
+                ['visit' => $visitId, 'live' => 0],
+            ),
+        ));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insertProcedureOrder(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('order a procedure', fn() => $this->insertRow($columns, $stamp, 'hms_procedure_orders'));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function updateProcedureOrder(string $id, array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('update a procedure order', fn() => $this->updateRow($id, $columns, $stamp, 'hms_procedure_orders'));
+    }
+
+    // ── Prescriptions (FR-3.6, FR-8.1) ───────────────────────────────────────
+
+    /** @param array<string, mixed> $columns */
+    public function insertPrescription(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('write a prescription', fn() => $this->insertRow($columns, $stamp, 'hms_prescriptions'));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insertPrescriptionItem(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('add a prescribed medicine', fn() => $this->insertRow($columns, $stamp, 'hms_prescription_items'));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function updatePrescription(string $id, array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('update a prescription', fn() => $this->updateRow($id, $columns, $stamp, 'hms_prescriptions'));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function updatePrescriptionItem(string $id, array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('update a prescribed medicine', fn() => $this->updateRow($id, $columns, $stamp, 'hms_prescription_items'));
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findPrescription(string $id, ?string $branchId): ?array
+    {
+        return $this->guard('read a prescription', function () use ($id, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId);
+
+            $row = $this->db->queryOne(
+                'SELECT * FROM hms_prescriptions WHERE id = :id AND ' . $where,
+                $params + ['id' => $id],
+            );
+
+            return $row === null ? null : self::normalise($row);
+        });
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function prescriptionItems(string $prescriptionId): array
+    {
+        return $this->guard('read prescribed medicines', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_prescription_items WHERE prescription_id = :presc AND is_voided = :live'
+                . ' ORDER BY created_at ASC, id ASC',
+                ['presc' => $prescriptionId, 'live' => 0],
+            ),
+            ['dispensed'],
+            ['quantity', 'dispensed_quantity', 'unit_price'],
+        ));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function prescriptionsFor(string $visitId): array
+    {
+        return $this->guard('read a visit\'s prescriptions', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_prescriptions WHERE visit_id = :visit AND is_voided = :live'
+                . ' ORDER BY prescribed_at ASC',
+                ['visit' => $visitId, 'live' => 0],
+            ),
+        ));
+    }
+
+    /**
+     * The pharmacy's queue (4.1 step 7): prescriptions still to dispense, with
+     * whether the visit's bill has been settled.
+     *
+     * The bill status rides along rather than being a second query per row,
+     * because the screen's whole job is to show the attendant which ones they
+     * may hand over.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pharmacyQueue(?string $branchId, int $limit = 100): array
+    {
+        return $this->guard('read the pharmacy queue', function () use ($branchId, $limit): array {
+            [$where, $params] = $this->liveIn($branchId, 'pr');
+
+            $rows = $this->db->query(
+                'SELECT pr.*, p.patient_no, p.full_name AS patient_name, v.visit_no, v.status AS visit_status,'
+                . ' b.id AS bill_id, b.status AS bill_status, b.balance'
+                . ' FROM hms_prescriptions pr'
+                . ' INNER JOIN hms_patients p ON p.id = pr.patient_id'
+                . ' INNER JOIN hms_visits v ON v.id = pr.visit_id'
+                . ' LEFT JOIN hms_bills b ON b.visit_id = pr.visit_id AND b.is_voided = :billlive'
+                . ' WHERE ' . $where . ' AND pr.status = :pending'
+                . ' ORDER BY pr.prescribed_at ASC' . $this->dialect()->page($limit),
+                $params + ['pending' => 'pending', 'billlive' => 0],
+            );
+
+            return self::normaliseAll($rows, [], ['balance']);
+        });
+    }
+}

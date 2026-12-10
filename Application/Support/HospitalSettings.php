@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\Application\Support;
+
+use Plugins\Hospital\Domain\Services\ShiftWindow;
+use Plugins\Hospital\Domain\Services\VitalSigns;
+use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
+
+/**
+ * Every switch the SRS leaves to the hospital, resolved once per request.
+ *
+ * THREE LAYERS, narrowest first: the branch's own `hms_settings` row, then the
+ * environment variable, then the value written here. The environment layer is
+ * what makes a fresh install work before anybody has opened the settings screen
+ * — 5.6 says "The system ships empty", and a hospital that cannot take a
+ * payment until an administrator has configured the receipt footer has not
+ * shipped at all.
+ *
+ * Read ONCE per request and held, not re-read per call: the settings table is
+ * consulted by the POS on every line of a sale, and UI-4's two-second budget
+ * does not survive a round trip per keystroke. The holding is done by
+ * {@see \Plugins\Hospital\Infrastructure\Persistence\SettingsRepository},
+ * which memoizes per branch for the life of the request — this object is
+ * constructed freely wherever it is needed and costs a query only the first
+ * time, so a service does not have to thread it through its arguments to
+ * avoid paying for it.
+ */
+final readonly class HospitalSettings
+{
+    /** @param array<string, mixed> $values */
+    private function __construct(private array $values)
+    {
+    }
+
+    public static function load(SettingsRepository $repository, ?string $branchId): self
+    {
+        return new self($repository->all($branchId));
+    }
+
+    /** @param array<string, mixed> $values */
+    public static function fromArray(array $values): self
+    {
+        return new self($values);
+    }
+
+    // ── The hospital on the receipt (FR-11.2, PRN-2) ─────────────────────────
+
+    public function hospitalName(): string
+    {
+        return $this->text('hospital.name', (string) (env('HMS_HOSPITAL_NAME') ?: 'Red Sea Specialized Medical Service'));
+    }
+
+    public function hospitalAddress(): string
+    {
+        return $this->text('hospital.address', (string) (env('HMS_HOSPITAL_ADDRESS') ?: ''));
+    }
+
+    public function hospitalPhone(): string
+    {
+        return $this->text('hospital.phone', (string) (env('HMS_HOSPITAL_PHONE') ?: ''));
+    }
+
+    public function receiptFooter(): string
+    {
+        return $this->text('receipt.footer', (string) (env('HMS_RECEIPT_FOOTER') ?: 'Thank you. Get well soon.'));
+    }
+
+    public function logoPath(): string
+    {
+        return $this->text('hospital.logo', (string) (env('HMS_HOSPITAL_LOGO') ?: ''));
+    }
+
+    // ── Shifts (3.3: "editable in settings") ─────────────────────────────────
+
+    public function shiftWindow(): ShiftWindow
+    {
+        try {
+            return ShiftWindow::of(
+                $this->text('shift.day_start', (string) (env('HMS_SHIFT_DAY_START') ?: '08:00')),
+                $this->text('shift.night_start', (string) (env('HMS_SHIFT_NIGHT_START') ?: '20:00')),
+            );
+        } catch (\DomainException) {
+            // A mistyped boundary must not stop a cashier opening a till. The
+            // SRS defaults are used and the bad value is left visible on the
+            // settings screen for an administrator to correct.
+            return ShiftWindow::of();
+        }
+    }
+
+    // ── Clinical switches ────────────────────────────────────────────────────
+
+    /** FR-2.4: "thresholds editable by admin". */
+    public function vitalRanges(): array
+    {
+        return VitalSigns::rangesFrom($this->values['vitals.ranges'] ?? null);
+    }
+
+    /**
+     * FR-4.6: "a setting to block result release until the test is paid."
+     *
+     * OFF by default, and deliberately so. 9.5 lists this as an open question
+     * for the client ("Whether lab results must be paid before release"), and
+     * the safe default for an unanswered clinical question is the one that
+     * cannot withhold a result from a doctor who needs it.
+     */
+    public function holdLabResultsUntilPaid(): bool
+    {
+        return $this->flag('lab.hold_until_paid', 'HMS_LAB_HOLD_UNTIL_PAID', false);
+    }
+
+    /** FR-7.6: "unless an admin allows negative stock in settings". */
+    public function allowNegativeStock(): bool
+    {
+        return $this->flag('stock.allow_negative', 'HMS_ALLOW_NEGATIVE_STOCK', false);
+    }
+
+    /** FR-8.5: "Must void a sale only with a reason and an admin approval". */
+    public function requireAdminForVoid(): bool
+    {
+        return $this->flag('pos.void_needs_admin', 'HMS_VOID_NEEDS_ADMIN', true);
+    }
+
+    // ── Security (3.4) ───────────────────────────────────────────────────────
+
+    /** "Auto-logout after a configurable idle time (default 15 minutes)." */
+    public function idleTimeoutMinutes(): int
+    {
+        return max(1, $this->number('security.idle_minutes', 'HMS_IDLE_MINUTES', 15));
+    }
+
+    /** "Lock after 5 wrong attempts for 10 minutes". */
+    public function maxLoginAttempts(): int
+    {
+        return max(1, $this->number('security.max_attempts', 'HMS_MAX_LOGIN_ATTEMPTS', 5));
+    }
+
+    public function lockoutMinutes(): int
+    {
+        return max(1, $this->number('security.lockout_minutes', 'HMS_LOCKOUT_MINUTES', 10));
+    }
+
+    // ── Sync (SYNC-2) ────────────────────────────────────────────────────────
+
+    /** "syncs every 5 minutes (configurable)". */
+    public function syncIntervalSeconds(): int
+    {
+        return max(30, $this->number('sync.interval_seconds', 'HMS_SYNC_INTERVAL', 300));
+    }
+
+    public function syncBatchSize(): int
+    {
+        return max(10, min(5000, $this->number('sync.batch_size', 'HMS_SYNC_BATCH', 500)));
+    }
+
+    /** @return array<string, mixed> everything, for the settings screen */
+    public function all(): array
+    {
+        return $this->values;
+    }
+
+    /** @return array<string, mixed> the resolved values a client needs to render itself */
+    public function toArray(): array
+    {
+        return [
+            'hospital' => [
+                'name'    => $this->hospitalName(),
+                'address' => $this->hospitalAddress(),
+                'phone'   => $this->hospitalPhone(),
+                'logo'    => $this->logoPath(),
+            ],
+            'receipt'  => ['footer' => $this->receiptFooter()],
+            'shift'    => [
+                'dayStart'   => $this->text('shift.day_start', (string) (env('HMS_SHIFT_DAY_START') ?: '08:00')),
+                'nightStart' => $this->text('shift.night_start', (string) (env('HMS_SHIFT_NIGHT_START') ?: '20:00')),
+            ],
+            'clinical' => [
+                'vitalRanges'            => $this->vitalRanges(),
+                'holdLabResultsUntilPaid' => $this->holdLabResultsUntilPaid(),
+            ],
+            'stock'    => ['allowNegative' => $this->allowNegativeStock()],
+            'pos'      => ['voidNeedsAdmin' => $this->requireAdminForVoid()],
+            'security' => [
+                'idleMinutes'    => $this->idleTimeoutMinutes(),
+                'maxAttempts'    => $this->maxLoginAttempts(),
+                'lockoutMinutes' => $this->lockoutMinutes(),
+            ],
+            'sync'     => [
+                'intervalSeconds' => $this->syncIntervalSeconds(),
+                'batchSize'       => $this->syncBatchSize(),
+            ],
+        ];
+    }
+
+    private function text(string $key, string $fallback): string
+    {
+        $value = $this->values[$key] ?? null;
+
+        return \is_string($value) && trim($value) !== '' ? trim($value) : $fallback;
+    }
+
+    /**
+     * A boolean setting.
+     *
+     * The stored value is JSON, so `false` arrives as a real boolean and is
+     * honoured. Only a MISSING key falls through to the environment — an
+     * administrator who switched something off must not have it switched back
+     * on by an env var they have never seen.
+     */
+    private function flag(string $key, string $envKey, bool $fallback): bool
+    {
+        if (\array_key_exists($key, $this->values) && $this->values[$key] !== null) {
+            $value = $this->values[$key];
+
+            if (\is_bool($value)) {
+                return $value;
+            }
+
+            return \in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes', 'on'], true);
+        }
+
+        $env = env($envKey);
+
+        if ($env === null || $env === '') {
+            return $fallback;
+        }
+
+        return \in_array(strtolower(trim((string) $env)), ['1', 'true', 'yes', 'on'], true);
+    }
+
+    private function number(string $key, string $envKey, int $fallback): int
+    {
+        $value = $this->values[$key] ?? null;
+
+        if (is_numeric($value)) {
+            return (int) $value;
+        }
+
+        $env = env($envKey);
+
+        return is_numeric($env) ? (int) $env : $fallback;
+    }
+}

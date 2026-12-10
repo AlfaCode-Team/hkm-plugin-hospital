@@ -1,0 +1,420 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\Infrastructure\Persistence;
+
+use Plugins\Hospital\Application\Context\WriteStamp;
+
+/**
+ * `hms_bills`, `hms_bill_items` and `hms_payments` — SRS 5.9.
+ *
+ * ONE BILL PER VISIT (FR-9.1), raised the moment the first charge appears and
+ * added to as the patient moves through the building. For an inpatient it stays
+ * open until discharge (4.3).
+ *
+ * THE STORED TOTALS ARE A CACHE OF A SUM, NEVER AN INCREMENT.
+ * {@see recalculate()} is the only writer of `total`, `paid`, `balance` and
+ * `status`, and it computes all four from the live lines and the live payments
+ * in one statement. An increment that ran twice, or a rollback that left one
+ * behind, would produce a balance nobody could trace to anything — and 9.4
+ * demands that "every report in 8.2 gives totals that match a manual count".
+ */
+final class BillingRepository extends HospitalRepository
+{
+    private const array MONEY = ['total', 'paid', 'balance'];
+
+    protected function table(): string
+    {
+        return 'hms_bills';
+    }
+
+    /**
+     * One bill by id — INCLUDING a voided one.
+     *
+     * 6.1 says records are voided and not deleted, and a void that made the
+     * bill unreadable would defeat the point of keeping it: the cashier who
+     * cancelled a sale, the administrator reviewing why, and the reprint of
+     * the original receipt all need to see it. Its `status` already says
+     * `voided`, which is the honest way to say so.
+     *
+     * Every LISTING still excludes them — see search() and debtors() — because
+     * a cancelled bill is not an outstanding one.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function find(string $id, ?string $branchId): ?array
+    {
+        return $this->guard('read a bill', function () use ($id, $branchId): ?array {
+            $sql    = 'SELECT * FROM hms_bills WHERE id = :id';
+            $params = ['id' => $id];
+
+            if ($branchId !== null) {
+                $sql             .= ' AND branch_id = :branch';
+                $params['branch'] = $branchId;
+            }
+
+            $row = $this->db->queryOne($sql, $params);
+
+            return $row === null ? null : self::normalise($row, ['is_counter_sale'], self::MONEY);
+        });
+    }
+
+    /**
+     * The visit's bill, if it has one.
+     *
+     * A visit has at most one live bill; a voided one does not count, so a
+     * cancelled bill can be replaced by a fresh one on the same visit — which
+     * is exactly what FR-9.8 prescribes as the way to correct a mistake.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findForVisit(string $visitId, ?string $branchId): ?array
+    {
+        return $this->guard('read a visit\'s bill', function () use ($visitId, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId);
+
+            $row = $this->db->queryOne(
+                'SELECT * FROM hms_bills WHERE visit_id = :visit AND ' . $where
+                . ' ORDER BY created_at DESC' . $this->dialect()->page(1),
+                $params + ['visit' => $visitId],
+            );
+
+            return $row === null ? null : self::normalise($row, ['is_counter_sale'], self::MONEY);
+        });
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findByNumber(string $billNo, ?string $branchId): ?array
+    {
+        return $this->guard('read a bill by number', function () use ($billNo, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId);
+
+            $row = $this->db->queryOne(
+                'SELECT * FROM hms_bills WHERE bill_no = :no AND ' . $where,
+                $params + ['no' => $billNo],
+            );
+
+            return $row === null ? null : self::normalise($row, ['is_counter_sale'], self::MONEY);
+        });
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insert(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('raise a bill', fn() => $this->insertRow($columns, $stamp));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function update(string $id, array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('update a bill', fn() => $this->updateRow($id, $columns, $stamp));
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function insertItem(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('add a charge', fn() => $this->insertRow($columns, $stamp, 'hms_bill_items'));
+    }
+
+    /**
+     * A bill's live charges.
+     *
+     * Voided lines are excluded, because every figure derived from this — the
+     * total, the category split, the profit report — must count only what is
+     * actually charged. {@see allItemsOf()} is for the one caller that needs
+     * to see what was cancelled.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function itemsOf(string $billId): array
+    {
+        return $this->guard('read a bill\'s charges', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_bill_items WHERE bill_id = :bill AND is_voided = :live'
+                . ' ORDER BY created_at ASC, id ASC',
+                ['bill' => $billId, 'live' => 0],
+            ),
+            [],
+            ['quantity', 'unit_price', 'line_total', 'unit_cost'],
+        ));
+    }
+
+    /**
+     * Every charge a bill ever carried, voided ones included — so a VOIDED
+     * bill still shows what it was for, and a reprint of the original receipt
+     * is not a blank page.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function allItemsOf(string $billId): array
+    {
+        return $this->guard('read a bill\'s full history', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_bill_items WHERE bill_id = :bill ORDER BY created_at ASC, id ASC',
+                ['bill' => $billId],
+            ),
+            [],
+            ['quantity', 'unit_price', 'line_total', 'unit_cost'],
+        ));
+    }
+
+    /**
+     * Is this order already on the bill?
+     *
+     * Every charge carries the id of what caused it (`source_id` — the lab
+     * order, the procedure order, the prescription item), so ordering the same
+     * test twice by a double-click charges once. A patient billed twice for one
+     * test is a complaint at the counter and a refund with no mechanism to
+     * make it.
+     */
+    public function hasChargeFor(string $billId, string $sourceId): bool
+    {
+        return $this->guard('check a charge', function () use ($billId, $sourceId): bool {
+            $row = $this->db->queryOne(
+                'SELECT id FROM hms_bill_items WHERE bill_id = :bill AND source_id = :source AND is_voided = :live'
+                . $this->dialect()->page(1),
+                ['bill' => $billId, 'source' => $sourceId, 'live' => 0],
+            );
+
+            return $row !== null;
+        });
+    }
+
+    public function voidItem(string $id, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('remove a charge', fn(): int => $this->voidRow($id, $reason, $stamp, 'hms_bill_items'));
+    }
+
+    public function voidItemsOf(string $billId, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('void a bill\'s charges', fn(): int => $this->voidWhere(
+            'bill_id = :bill',
+            ['bill' => $billId],
+            $reason,
+            $stamp,
+            'hms_bill_items',
+        ));
+    }
+
+    // ── Payments (FR-9.2, FR-9.3, FR-9.6) ────────────────────────────────────
+
+    /** @param array<string, mixed> $columns */
+    public function insertPayment(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard('record a payment', fn() => $this->insertRow($columns, $stamp, 'hms_payments'));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function paymentsOf(string $billId): array
+    {
+        return $this->guard('read a bill\'s payments', fn(): array => self::normaliseAll(
+            $this->db->query(
+                'SELECT * FROM hms_payments WHERE bill_id = :bill AND is_voided = :live ORDER BY paid_at ASC',
+                ['bill' => $billId, 'live' => 0],
+            ),
+            [],
+            ['amount', 'tendered', 'change_given'],
+        ));
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findPayment(string $id, ?string $branchId): ?array
+    {
+        return $this->guard('read a payment', function () use ($id, $branchId): ?array {
+            [$where, $params] = $this->liveIn($branchId, 'p');
+
+            $row = $this->db->queryOne(
+                'SELECT p.*, b.bill_no, b.patient_name, b.visit_id FROM hms_payments p'
+                . ' INNER JOIN hms_bills b ON b.id = p.bill_id'
+                . ' WHERE p.id = :id AND ' . $where,
+                $params + ['id' => $id],
+            );
+
+            return $row === null ? null : self::normalise($row, [], ['amount', 'tendered', 'change_given']);
+        });
+    }
+
+    public function voidPayment(string $id, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('void a payment', fn(): int => $this->voidRow($id, $reason, $stamp, 'hms_payments'));
+    }
+
+    /**
+     * Recompute and store a bill's four derived columns from its live rows.
+     *
+     * One UPDATE with two scalar sub-selects, so the bill cannot be read
+     * between the sum and the write. Done in PHP it would be three round trips
+     * with a window in the middle, and under four cashiers that window is where
+     * a balance goes wrong.
+     *
+     * `status` is derived in SQL by the same rule as
+     * {@see \Plugins\Hospital\Domain\Services\BillMath::statusOf()}: cleared
+     * when nothing is owed (including a zero-total bill), open when nothing has
+     * been paid, partial in between. A voided bill is left alone — its status
+     * is already `voided` and must stay so.
+     */
+    public function recalculate(string $billId): void
+    {
+        $this->guard('recalculate a bill', function () use ($billId): void {
+            $this->db->execute(
+                'UPDATE hms_bills SET'
+                . ' total = (SELECT COALESCE(SUM(line_total), 0) FROM hms_bill_items'
+                . '          WHERE bill_id = :b1 AND is_voided = :l1),'
+                . ' paid = (SELECT COALESCE(SUM(amount), 0) FROM hms_payments'
+                . '         WHERE bill_id = :b2 AND is_voided = :l2),'
+                . ' balance = CASE WHEN'
+                . '     (SELECT COALESCE(SUM(line_total), 0) FROM hms_bill_items WHERE bill_id = :b3 AND is_voided = :l3)'
+                . '   > (SELECT COALESCE(SUM(amount), 0) FROM hms_payments WHERE bill_id = :b4 AND is_voided = :l4)'
+                . '   THEN (SELECT COALESCE(SUM(line_total), 0) FROM hms_bill_items WHERE bill_id = :b5 AND is_voided = :l5)'
+                . '      - (SELECT COALESCE(SUM(amount), 0) FROM hms_payments WHERE bill_id = :b6 AND is_voided = :l6)'
+                . '   ELSE 0 END,'
+                . ' status = CASE'
+                . '   WHEN (SELECT COALESCE(SUM(line_total), 0) FROM hms_bill_items WHERE bill_id = :b7 AND is_voided = :l7)'
+                . '      <= (SELECT COALESCE(SUM(amount), 0) FROM hms_payments WHERE bill_id = :b8 AND is_voided = :l8)'
+                . "     THEN 'cleared'"
+                . '   WHEN (SELECT COALESCE(SUM(amount), 0) FROM hms_payments WHERE bill_id = :b9 AND is_voided = :l9) = 0'
+                . "     THEN 'open'"
+                . "   ELSE 'partial' END"
+                . ' WHERE id = :bill AND is_voided = :notvoided',
+                [
+                    // SQLite rewrites a repeated named placeholder; the other
+                    // three drivers do not. Numbered distinctly so the same SQL
+                    // binds identically on all four.
+                    'b1' => $billId, 'b2' => $billId, 'b3' => $billId, 'b4' => $billId, 'b5' => $billId,
+                    'b6' => $billId, 'b7' => $billId, 'b8' => $billId, 'b9' => $billId, 'bill' => $billId,
+                    'l1' => 0, 'l2' => 0, 'l3' => 0, 'l4' => 0, 'l5' => 0,
+                    'l6' => 0, 'l7' => 0, 'l8' => 0, 'l9' => 0, 'notvoided' => 0,
+                ],
+            );
+        });
+    }
+
+    /**
+     * FR-9.5: the debtors list — "patient, visit, original bill, paid so far,
+     * balance, and date", with the ageing 8.2 asks for.
+     *
+     * @return array{data: list<array<string, mixed>>, total: int}
+     */
+    public function debtors(?string $branchId, string $asOf, int $limit, int $offset): array
+    {
+        return $this->guard('read the debtors list', function () use ($branchId, $asOf, $limit, $offset): array {
+            [$where, $params] = $this->liveIn($branchId, 'b');
+
+            $where .= " AND b.status IN ('open', 'partial') AND b.balance > :zero";
+            $params['zero'] = 0;
+
+            $total = $this->db->queryOne(
+                'SELECT COUNT(*) AS total FROM hms_bills b WHERE ' . $where,
+                $params,
+            );
+
+            $rows = $this->db->query(
+                'SELECT b.*, p.patient_no, p.phone, v.visit_no FROM hms_bills b'
+                . ' LEFT JOIN hms_patients p ON p.id = b.patient_id'
+                . ' LEFT JOIN hms_visits v ON v.id = b.visit_id'
+                . ' WHERE ' . $where . ' ORDER BY b.created_at ASC'
+                . $this->dialect()->page($limit, $offset),
+                $params,
+            );
+
+            $today = new \DateTimeImmutable($asOf);
+
+            return [
+                'data' => array_map(static function (array $row) use ($today): array {
+                    $row = self::normalise($row, ['is_counter_sale'], self::MONEY);
+                    // Ageing computed in PHP, not SQL: DATEDIFF, julianday and
+                    // DATEDIFF(day, …) are three different functions on the four
+                    // drivers, and none of them is portable.
+                    $raised = new \DateTimeImmutable(substr((string) $row['created_at'], 0, 10));
+                    $row['age_days'] = max(0, (int) $today->diff($raised)->days);
+
+                    return $row;
+                }, $rows),
+                'total' => (int) ($total['total'] ?? 0),
+            ];
+        });
+    }
+
+    /**
+     * @param  array<string, mixed> $filters  status, visit_id, patient_id, from, to, counter_only
+     * @return array{data: list<array<string, mixed>>, total: int}
+     */
+    public function search(?string $branchId, array $filters, int $limit, int $offset): array
+    {
+        return $this->guard('list bills', function () use ($branchId, $filters, $limit, $offset): array {
+            [$where, $params] = $this->liveIn($branchId, 'b');
+
+            if (($filters['status'] ?? '') !== '') {
+                $where           .= ' AND b.status = :status';
+                $params['status'] = $filters['status'];
+            }
+
+            foreach (['visit_id' => 'b.visit_id', 'patient_id' => 'b.patient_id', 'shift_id' => 'b.shift_id'] as $key => $column) {
+                if (($filters[$key] ?? null) !== null && $filters[$key] !== '') {
+                    $where       .= ' AND ' . $column . ' = :' . $key;
+                    $params[$key] = $filters[$key];
+                }
+            }
+
+            if (($filters['counter_only'] ?? false) === true) {
+                $where .= ' AND b.is_counter_sale = :counter';
+                $params['counter'] = 1;
+            }
+
+            if (($filters['from'] ?? null) !== null) {
+                $where         .= ' AND b.created_at >= :from';
+                $params['from'] = $filters['from'] . ' 00:00:00';
+            }
+
+            if (($filters['to'] ?? null) !== null) {
+                $where       .= ' AND b.created_at <= :to';
+                $params['to'] = $filters['to'] . ' 23:59:59';
+            }
+
+            $total = $this->db->queryOne('SELECT COUNT(*) AS total FROM hms_bills b WHERE ' . $where, $params);
+
+            $rows = $this->db->query(
+                'SELECT b.*, v.visit_no FROM hms_bills b'
+                . ' LEFT JOIN hms_visits v ON v.id = b.visit_id'
+                . ' WHERE ' . $where . ' ORDER BY b.created_at DESC, b.id DESC'
+                . $this->dialect()->page($limit, $offset),
+                $params,
+            );
+
+            return [
+                'data'  => self::normaliseAll($rows, ['is_counter_sale'], self::MONEY),
+                'total' => (int) ($total['total'] ?? 0),
+            ];
+        });
+    }
+
+    /**
+     * Void a bill. Its lines and payments must already have been voided.
+     *
+     * The order matters. `recalculate()` runs FIRST, while the bill is still
+     * live, so the cached total, paid and balance come down to what is left
+     * standing — which, after the caller has voided the lines and payments, is
+     * nothing. Running it after would do nothing at all: recalculate()
+     * deliberately skips voided bills, and the figures would stay frozen at
+     * what the bill said before it was cancelled. A cancelled sale still
+     * reporting 6,000 taken is a day's cash that does not reconcile.
+     *
+     * The status is then written LAST, so a reader never sees a bill marked
+     * voided whose figures have not yet caught up.
+     */
+    public function voidBill(string $id, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('void a bill', function () use ($id, $reason, $stamp): int {
+            $this->recalculate($id);
+
+            $voided = $this->voidRow($id, $reason, $stamp);
+
+            if ($voided > 0) {
+                $this->updateRow($id, ['status' => 'voided'], $stamp);
+            }
+
+            return $voided;
+        });
+    }
+}

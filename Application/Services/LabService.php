@@ -1,0 +1,347 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\Application\Services;
+
+use AlfacodeTeam\PhpServicePlatform\Kernel\Exceptions\ServiceException;
+use Plugins\Hospital\API\Contracts\LabServiceContract;
+use Plugins\Hospital\Application\Context\HospitalContext;
+use Plugins\Hospital\Application\Context\WriteStamp;
+use Plugins\Hospital\Application\Support\HospitalSettings;
+use Plugins\Hospital\Application\Support\Input;
+use Plugins\Hospital\Application\Support\UnitOfWork;
+use Plugins\Hospital\Domain\Services\ReferenceRange;
+use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
+use Plugins\Hospital\Domain\ValueObjects\Role;
+use Plugins\Hospital\Domain\ValueObjects\Uuid;
+use Plugins\Hospital\Domain\ValueObjects\VisitStatus;
+use Plugins\Hospital\Application\Support\AuditTrail;
+use Plugins\Hospital\Infrastructure\Persistence\BillingRepository;
+use Plugins\Hospital\Infrastructure\Persistence\CatalogRepository;
+use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
+use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
+use Plugins\Hospital\Infrastructure\Persistence\VisitRepository;
+use Plugins\Hospital\Infrastructure\Printing\DocumentBuilder;
+
+/**
+ * SRS 5.4 — the laboratory.
+ *
+ * TWO DECISIONS WORTH STATING
+ * ---------------------------
+ * 1. A CORRECTED RESULT DOES NOT OVERWRITE THE FIRST ONE. Re-entering results
+ *    voids the previous set and appends a new one, so the old value stays
+ *    readable with who entered it and when. It is FR-9.8's principle applied to
+ *    clinical data, and it is the only way to answer "what did the doctor see
+ *    when they prescribed this?"
+ *
+ * 2. FR-4.6's payment hold blocks RELEASE, never ENTRY. The technician types
+ *    the result whatever the bill says — the work is done and the sample will
+ *    not keep — and the sheet is what is withheld. A system that refused the
+ *    entry would simply mean results kept on paper until somebody paid, which
+ *    is the outcome the setting exists to avoid.
+ */
+final readonly class LabService implements LabServiceContract
+{
+    public function __construct(
+        private OrderRepository $orders,
+        private CatalogRepository $catalog,
+        private VisitRepository $visits,
+        private BillingRepository $bills,
+        private SettingsRepository $settingsRepository,
+        private AuditTrail $audit,
+        private DocumentBuilder $documents,
+        private UnitOfWork $work,
+    ) {
+    }
+
+    public function queue(HospitalContext $context, array $filters = []): array
+    {
+        $context->assertCan('lab', AccessLevel::View);
+
+        $status = trim((string) ($filters['status'] ?? ''));
+
+        $statuses = $status === ''
+            ? ['ordered', 'collected']     // the work still to do
+            : [Input::oneOf($filters, 'status', ['ordered', 'collected', 'done'])];
+
+        return $this->orders->labQueue($context->branchFilterFor('lab'), $statuses);
+    }
+
+    public function show(HospitalContext $context, string $orderId): array
+    {
+        $context->assertCan('lab', AccessLevel::View);
+
+        $order = $this->requireOrder($context, $orderId);
+
+        return [
+            'order'   => $order,
+            // The FIELDS the catalogue defines (FR-4.3) are sent alongside the
+            // results, so the technician's screen can render a blank form for a
+            // test nobody has started.
+            'fields'  => $this->catalog->fieldsOf((string) $order['lab_test_id']),
+            'results' => $this->orders->resultsFor($orderId),
+            'paid'    => $this->isPaid($context, $order),
+        ];
+    }
+
+    public function collect(HospitalContext $context, string $orderId): array
+    {
+        $context->assertCan('lab', AccessLevel::All);
+
+        $order = $this->requireOrder($context, $orderId);
+
+        if ($order['status'] !== 'ordered') {
+            throw new \DomainException('That sample is already collected.');
+        }
+
+        $this->work->write($context, 'Marking a sample collected', function (WriteStamp $stamp) use ($orderId, $context): void {
+            $this->orders->updateLabOrder($orderId, [
+                'status'       => 'collected',
+                'collected_at' => $stamp->at,
+                'collected_by' => $context->userId,
+            ], $stamp);
+        });
+
+        return $this->show($context, $orderId);
+    }
+
+    public function enterResults(HospitalContext $context, string $orderId, array $input): array
+    {
+        $context->assertCan('lab', AccessLevel::All);
+
+        $order  = $this->requireOrder($context, $orderId);
+        $fields = $this->catalog->fieldsOf((string) $order['lab_test_id']);
+
+        if ($fields === []) {
+            throw new ServiceException(
+                sprintf(
+                    'The test "%s" has no result fields configured. An administrator must add them before results can be entered.',
+                    (string) $order['test_name'],
+                ),
+                layer: 'service.hospital.lab',
+                code:  409,
+            );
+        }
+
+        $byId  = [];
+
+        foreach ($fields as $field) {
+            $byId[(string) $field['id']] = $field;
+        }
+
+        $rows    = Input::rows($input, 'results', min: 1, max: 100);
+        $entered = [];
+
+        foreach ($rows as $i => $row) {
+            $fieldId = Input::uuid($row, 'field_id');
+
+            if (!isset($byId[$fieldId])) {
+                throw Input::refuse('results', sprintf('Line %d refers to a field that is not part of this test.', $i + 1));
+            }
+
+            $value = trim((string) ($row['value'] ?? ''));
+
+            if ($value === '') {
+                continue;   // a field left blank is simply not reported
+            }
+
+            $field     = $byId[$fieldId];
+            $entered[] = [
+                'field'    => $field,
+                'value'    => mb_substr($value, 0, 255),
+                // FR-4.4: computed here and STORED, so the printed sheet and
+                // the screen agree even if the reference range is edited later.
+                // The range is snapshotted onto the result row for the same
+                // reason.
+                'abnormal' => ReferenceRange::isAbnormal($field, $value),
+            ];
+        }
+
+        if ($entered === []) {
+            throw Input::refuse('results', 'Enter at least one result.');
+        }
+
+        $isCorrection = $this->orders->resultsFor($orderId) !== [];
+
+        $this->work->write($context, 'Entering lab results', function (WriteStamp $stamp) use ($context, $orderId, $order, $entered, $isCorrection): void {
+            if ($isCorrection) {
+                // See the class note: superseded, never overwritten.
+                $this->orders->voidResultsOf(
+                    $orderId,
+                    'Superseded by a corrected result',
+                    $stamp,
+                );
+            }
+
+            foreach ($entered as $result) {
+                $field = $result['field'];
+
+                $this->orders->insertResult([
+                    'id'           => Uuid::v4()->value,
+                    'lab_order_id' => $orderId,
+                    'field_id'     => (string) $field['id'],
+                    'field_name'   => (string) $field['field_name'],
+                    'unit'         => $field['unit'],
+                    'value'        => $result['value'],
+                    'normal_min'   => $field['normal_min'],
+                    'normal_max'   => $field['normal_max'],
+                    'is_abnormal'  => $result['abnormal'] ? 1 : 0,
+                    'entered_at'   => $stamp->at,
+                    'entered_by'   => $context->userId,
+                ], $stamp);
+            }
+
+            $this->orders->updateLabOrder($orderId, [
+                'status'       => 'done',
+                'completed_at' => $stamp->at,
+                'completed_by' => $context->userId,
+                // A sample never formally collected but reported on is
+                // backfilled rather than left null: the sheet prints a
+                // collection time, and a blank there reads as a missing step.
+                'collected_at' => $order['collected_at'] ?? $stamp->at,
+                'collected_by' => $order['collected_by'] ?? $context->userId,
+            ], $stamp);
+
+            $this->advanceVisit($context, (string) $order['visit_id'], $stamp);
+
+            // 5.12 and FR-3.7: "Doctor: results are ready." In-app only — no
+            // SMS, no email, no running cost.
+            $this->audit->notify([
+                'id'               => Uuid::v4()->value,
+                'audience_role'    => Role::Doctor->value,
+                'audience_user_id' => $order['ordered_by'] ?? null,
+                'kind'             => 'lab.results_ready',
+                'title'            => sprintf('Results ready: %s', (string) $order['test_name']),
+                'body'             => sprintf('%s — visit %s', (string) ($order['patient_name'] ?? ''), (string) ($order['visit_no'] ?? '')),
+                'entity'           => 'lab_order',
+                'entity_id'        => $orderId,
+                'read_at'          => null,
+                'read_by'          => null,
+            ], $stamp);
+        });
+
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username,
+            $isCorrection ? 'lab.results_corrected' : 'lab.results_entered',
+            'lab_order', $orderId, ['test' => $order['test_name']],
+            $context->ip, $this->work->stampedNow(),
+        );
+
+        return $this->show($context, $orderId);
+    }
+
+    public function resultSheet(HospitalContext $context, string $orderId): array
+    {
+        $context->assertCan('lab', AccessLevel::View);
+
+        $order    = $this->requireOrder($context, $orderId);
+        $results  = $this->orders->resultsFor($orderId);
+        $settings = HospitalSettings::load($this->settingsRepository, $context->branchId);
+
+        if ($results === []) {
+            throw new \DomainException('No results have been entered for this test yet.');
+        }
+
+        // FR-4.6, and only here. See the class note: the hold is on release.
+        if ($settings->holdLabResultsUntilPaid() && !$this->isPaid($context, $order)) {
+            throw new ServiceException(
+                'This test has not been paid for. Results are released once the bill is settled.',
+                layer:   'service.hospital.lab',
+                context: ['order_id' => $orderId],
+                code:    402,
+            );
+        }
+
+        $sheet = $this->documents->labResults($settings, $order, $results, $context->fullName);
+
+        $this->work->write($context, 'Releasing a lab result', function (WriteStamp $stamp) use ($context, $orderId, $order, $sheet): void {
+            if (($order['released_at'] ?? null) === null) {
+                $this->orders->updateLabOrder($orderId, ['released_at' => $stamp->at], $stamp);
+            }
+
+            // PRN-4: "Every print is logged."
+            $this->audit->recordPrint([
+                'id'           => Uuid::v4()->value,
+                'document'     => 'lab_result',
+                'document_id'  => $orderId,
+                'printer'      => null,
+                'is_duplicate' => $sheet['isDuplicate'] ? 1 : 0,
+                'printed_by'   => $context->userId,
+                'printed_at'   => $stamp->at,
+            ], $stamp);
+        });
+
+        return $sheet;
+    }
+
+    /**
+     * 4.1 step 5: "Back to the doctor." Once every test this visit is waiting
+     * on is done, the visit leaves the lab queue.
+     *
+     * Only when EVERY test is done — a visit with three tests ordered must not
+     * bounce back to the doctor after the first one, or the doctor reads a
+     * partial picture and prescribes on it.
+     */
+    private function advanceVisit(HospitalContext $context, string $visitId, WriteStamp $stamp): void
+    {
+        $visit = $this->visits->find($visitId, $context->branchFilterFor('lab'));
+
+        if ($visit === null || (string) $visit['status'] !== VisitStatus::WaitingLab->value) {
+            return;
+        }
+
+        foreach ($this->orders->labOrdersFor($visitId) as $order) {
+            if ((string) $order['status'] !== 'done') {
+                return;
+            }
+        }
+
+        $this->visits->update($visitId, ['status' => VisitStatus::LabDone->value], $stamp);
+
+        $this->visits->logStatus([
+            'id'          => Uuid::v4()->value,
+            'visit_id'    => $visitId,
+            'from_status' => VisitStatus::WaitingLab->value,
+            'status'      => VisitStatus::LabDone->value,
+            'changed_by'  => $context->userId === '' ? null : $context->userId,
+            'changed_at'  => $stamp->at,
+            'note'        => 'All ordered tests completed',
+            'is_manual'   => 0,
+        ], $stamp);
+    }
+
+    /**
+     * Has the test been paid for?
+     *
+     * Judged on the VISIT'S BILL being settled, not on the individual line:
+     * money is taken against a bill, not against a line, so there is no way to
+     * say which of five charges a part payment covered. "The bill is clear" is
+     * the only answer that is true.
+     *
+     * @param array<string, mixed> $order
+     */
+    private function isPaid(HospitalContext $context, array $order): bool
+    {
+        $bill = $this->bills->findForVisit((string) $order['visit_id'], $context->branchFilterFor('lab'));
+
+        return $bill !== null && (int) $bill['balance'] <= 0 && $bill['status'] !== 'voided';
+    }
+
+    /** @return array<string, mixed> */
+    private function requireOrder(HospitalContext $context, string $orderId): array
+    {
+        $order = $this->orders->findLabOrder($orderId, $context->branchFilterFor('lab'));
+
+        if ($order === null) {
+            throw new ServiceException(
+                'That lab order was not found.',
+                layer:   'service.hospital.lab',
+                context: ['id' => $orderId],
+                code:    404,
+            );
+        }
+
+        return $order;
+    }
+}

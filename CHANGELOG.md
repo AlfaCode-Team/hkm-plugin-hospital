@@ -1,0 +1,213 @@
+# Changelog
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-10
+
+### Fixed
+
+- **A sync push could advance its cursor past work it had not sent.**
+  `changesSince()` walked the tables in catalogue order, taking rows until a
+  row budget ran out, and reported the highest revision it had taken as the new
+  cursor. Fill the budget on an early table — `hms_medicines` on a hospital with
+  a few hundred of them, or `hms_price_history`, which only grows — and the walk
+  stopped before it reached `hms_bills`, yet the cursor had moved past those
+  bills' revisions. They were then never sent, silently and permanently. A page
+  is now chosen as a set of WHOLE revisions, across every table at once, so the
+  cursor can only pass work that has actually crossed. `hasMore` is reported by
+  the page builder rather than guessed from the row count.
+- **Every write in the module ran outside its own transaction.** `DatabasePort`
+  is published with `bind()`, not `singleton()`, so each of the fourteen
+  repositories resolved its own adapter with its own connection, and
+  `UnitOfWork` began its transaction on yet another. A transaction belongs to a
+  connection, so the writes were simply not in it: a failure half way through
+  left the first half committed, and the revision lock that serialises a
+  branch's writers was taken on a connection holding no transaction and
+  therefore serialised nothing — two tills could have been handed the same
+  receipt number. The module now resolves the port once per request
+  (`Infrastructure\Persistence\Connection`) and hands that one connection to
+  every repository and to its own transaction manager.
+- **A payment's balance was checked before any lock was held**, so two tills
+  settling one bill at the same moment could both pass the check. The second
+  payment landed on an already-clear bill, where `recalculate()` clamps the
+  balance at zero — leaving the bill looking settled and the day's takings
+  carrying money the drawer did not have. The balance is now re-read inside the
+  transaction.
+
+- **The audit log never left the branch.** All 33 audit calls run after their
+  operation's transaction has committed, where no `WriteStamp` exists, so every
+  line took the revision parameter's default of zero. `hms_audit_log` is in the
+  sync catalogue because 3.4's log is for the owner, and a pull is `rev >
+  cursor` — which is never true of zero. The owner's cloud held no audit trail
+  at all, and nothing reported a problem because `record()` swallows its
+  failures by design. `Application\Support\AuditTrail` now gives each line its
+  own short transaction and a properly locked revision.
+- **`applyIncoming()` could not apply an audit line at all.** It began with
+  `SELECT id, updated_at, rev`, and `hms_audit_log` has no `updated_at` — it is
+  append-only. The path had never run, because no audit row had ever reached a
+  push.
+- **A temporary password was never enforced.** `createUser` and an
+  administrator's password reset both set `must_change_password`, the column was
+  selected on every session lookup, and nothing ever read it. A user handed a
+  password an administrator typed — and may have written on a note — could work
+  indefinitely without replacing it. `AuthenticateStage` now refuses every route
+  but `auth/password`, `auth/me` and `auth/logout` with
+  `hms.password_change_required`, and sign-in reports the flag so a client can
+  prompt. The flag is re-read per request, so a reset reaches a user already
+  working.
+- **One sync key let any branch act as any other.** `SyncKeyStage` checked a
+  deployment-wide `HMS_SYNC_KEY` and then took the branch from the
+  `X-Branch-Code` header, so every holder of that key — every branch server,
+  plus whoever had read one of their `.env` files — could push rows claiming to
+  be another branch, writing one branch's takings into its neighbour's books
+  with nothing in the data to say so. SYNC-10 says each branch authenticates
+  with *its own* key: the branch is now derived from a per-branch digest
+  (`hms_branches.sync_key_hash`), the header is not consulted, and the shared
+  key is accepted only while no branch holds one and a single branch exists.
+  Keys are issued by an owner from `POST /admin/branches/{id}/sync-key` and
+  shown once.
+- **`HospitalContext::withShift()` passed its nine arguments positionally**, so
+  a tenth constructor argument would have been silently given its default —
+  which would have cleared `mustChangePassword` the moment a cashier opened a
+  till. Now named.
+
+### Changed
+
+- **Signing out ends the presenting session, not every session the user holds.**
+  The old behaviour was justified by the context not carrying the token, which
+  was a limitation rather than a reason: one account signed in at reception and
+  at a till is ordinary in a small hospital, and ending a shift at one logged
+  the other out mid-sale. A password change and an administrator's deactivation
+  still end every session, because there the credential is in question rather
+  than the sitting.
+
+- The sync cursor index on every synchronised table is now `(branch_id, rev)`
+  rather than `(rev)`. On a branch server the two are the same shape; on the
+  cloud, which holds every branch and where each branch counts its revisions
+  from one, the old index meant walking every other branch's revisions to serve
+  one branch a page.
+- `hms.auth` is declared once on a route group instead of being repeated on 86
+  of the 89 routes. Which routes are reachable without a session — sign-in and
+  the two branch-key sync endpoints — is now readable at a glance rather than
+  inferred by scanning the list.
+- The sliding idle window is written at most once a minute per session rather
+  than on every authenticated request. The desktop client makes several requests
+  per screen, so every read in the hospital was becoming a write; the window can
+  now trail reality by at most that minute, and no session ends earlier than
+  before.
+- Settings are read once per request and memoized on the repository. The
+  intention was documented but not implemented: a POS sale reaches four services
+  and each one read the table again.
+
+### Testing
+
+- The test harness now binds `DatabasePort` **transiently**, as the Database
+  plugin does. Binding one shared instance made every write look atomic whether
+  the module shared a connection or not, which is exactly why the defect above
+  survived 223 passing tests.
+- `TransactionWiringTest` wires a container the way a live request wires one and
+  fails if the shared connection is ever undone.
+- `SyncPagingTest` pages a backlog at four page sizes, down to one revision at a
+  time, and asserts the result is identical to a single large page.
+- `AuditAndPasswordPolicyTest` fails if an audit line is ever written without a
+  revision again, and if a temporary password stops being enforced.
+- `SyncKeyTest` presents one branch's key while claiming to be another over
+  real HTTP, and asserts only the key's own branch comes back.
+- `test_every_route_handler_exists` now descends into `groups[]` and asserts the
+  route count. Moving the authenticated routes into a group had taken it from
+  checking 89 handlers to checking 3 — still green, and no longer testing
+  anything.
+
+## [1.0.0] - 2026-11-18
+
+First release: the complete server side of the Red Sea Specialized Medical
+Service Software Requirements Specification, version 1.
+
+### Added
+
+**Patients and visits (SRS 4, 5.1)**
+- Registration with per-branch patient numbers, partial search by name, phone
+  or number, and a duplicate warning that warns rather than refuses.
+- Visits of type walk-in, outpatient and inpatient, with the ten statuses of
+  4.2 as the queues themselves, every change logged with who made it and when.
+- A receptionist may send a patient to any queue; a finished visit cannot be
+  reopened by anybody.
+
+**Clinical (5.2 to 5.5)**
+- Triage vitals with automatic BMI and abnormal-value flagging against
+  admin-editable thresholds.
+- Consultations recording complaints, examination, diagnosis and notes, and
+  which doctor attended.
+- Laboratory: ordered-test queue, sample collection, per-test result fields,
+  out-of-range flagging, and a printable result sheet with an optional hold
+  until the bill is settled. A corrected result supersedes rather than
+  overwrites.
+- Nursing procedures, ordered by a doctor or added directly, charged when
+  ordered and marked done with who performed them.
+
+**Catalogues and stock (5.6, 5.7)**
+- Medicines, lab tests, procedures and service fees, with deactivation instead
+  of deletion and a complete price history from each item's first day.
+- CSV import that reports every rejected row with its line number and imports
+  the rest.
+- Stock as a movement log with no editable quantity anywhere; receipts,
+  signed adjustments with a mandatory reason, on-hand, stock value at cost and
+  a low-stock list.
+
+**Money (5.8 to 5.10)**
+- One bill per visit collecting fees, tests, procedures and medicine, with all
+  totals recomputed as a sum over live rows and never incremented.
+- Cash payments with change, numbered receipts, invoices, partial payments
+  becoming debts, and a debtors list with ageing.
+- Pharmacy POS: over-the-counter sales with no patient record, prescription
+  dispensing per item, held carts re-priced on resume, and voids that restore
+  the stock.
+- Shifts with opening float, expected against counted cash, and a signed
+  difference; expenditures, with only drawer-paid ones reducing expected cash.
+
+**Reporting and administration (5.11, 5.12, 8.2, 8.3)**
+- The ten reports of 8.2 and the six dashboards of 8.3, with the "own shift"
+  cells of the permissions matrix enforced in the query.
+- Users, roles, settings, branches and an append-only audit log.
+- In-app notices for lab results, low stock and a shift closed with a cash
+  difference. No SMS, no email, no running cost.
+
+**Printing (8.1)**
+- Receipts, invoices, lab result sheets, prescription slips and shift closing
+  summaries rendered server-side as structured lines, 48-column text and
+  base64 ESC/POS bytes at once. Reprints are marked DUPLICATE.
+
+**Security (2.2, 3.4)**
+- Username and password authentication against the hospital's own user table,
+  with hashed sessions, a sliding idle timeout, and a lockout that survives a
+  server restart.
+- The SRS 3.2 permissions matrix transcribed once and enforced twice: as a
+  declarative route filter and in every service method.
+
+**Synchronisation (7)**
+- Two-way branch-to-cloud sync, idempotent by construction, incremental by
+  revision cursor, resumable after a dropped connection, with transactional
+  data flowing only up and shared setup data flowing both ways.
+- Failures recorded in words an administrator can act on; a natural-key
+  collision between two offline nodes is named rather than swallowed.
+
+**Schema**
+- 31 tables, all with UUID primary keys, branch id, the SRS 6.1 audit columns
+  and a sync revision. Money is a whole-shilling integer everywhere.
+
+### Notes for the deploying team
+
+- **Backup and restore are not in this plugin.** 2.3 and FR-11.4 are deployment
+  concerns: a scheduled dump on the branch server, thirty days of retention and
+  a one-click restore in the operator's tooling.
+- `http.client` is not a requirement of the module or of any route. Declaring
+  it on a route would fail the boot on deployments without the HttpClient
+  plugin, because the kernel validates route-level `requires[]` at boot.
+  `SyncService` takes a nullable port instead.
+- `HMS_BRANCH_CODE` prefixes every printed number and must be set before the
+  first receipt is issued. It cannot be changed afterwards without splitting
+  the hospital's paperwork into two unrelated series.
+- Tested on SQLite. **Run the suite against MySQL or PostgreSQL before
+  deploying** — see the README.

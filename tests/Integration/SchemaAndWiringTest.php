@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Plugins\Hospital\Integration;
+
+use AlfacodeTeam\PhpServicePlatform\Kernel\Exceptions\ScopeViolationException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Plugins\Hospital\API\Contracts;
+use Plugins\Hospital\Infrastructure\Persistence\PatientRepository;
+use Plugins\Hospital\Infrastructure\Persistence\SyncCatalogue;
+use Plugins\Hospital\Provider;
+use Tests\Unit\Plugins\Hospital\Support\HospitalHarness;
+
+/**
+ * The schema the migrations actually produce, and the wiring the Provider
+ * actually registers.
+ *
+ * Both are the class of thing that type-checks perfectly and is still wrong: a
+ * column named in SQL that the migration never created, or a contract the
+ * routes reference that nothing binds. Neither shows up until a request hits
+ * it.
+ */
+final class SchemaAndWiringTest extends TestCase
+{
+    private static ?HospitalHarness $harness = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        self::$harness = HospitalHarness::start('hms_schema');
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$harness?->stop();
+        self::$harness = null;
+    }
+
+    /** @return list<array{string}> */
+    public static function syncedTables(): array
+    {
+        return array_map(static fn(string $t): array => [$t], SyncCatalogue::all());
+    }
+
+    #[DataProvider('syncedTables')]
+    public function test_every_synced_table_carries_the_srs_6_1_columns(string $table): void
+    {
+        $columns = self::$harness->database->columns($table);
+
+        self::assertNotSame([], $columns, $table . ' does not exist');
+
+        // "Every table has: branch_id, created_at, created_by, updated_at,
+        // updated_by, is_voided and a sync version field."
+        foreach (['branch_id', 'rev', 'created_at'] as $required) {
+            self::assertContains($required, $columns, sprintf('%s is missing %s', $table, $required));
+        }
+
+        if (SyncCatalogue::isAppendOnly($table)) {
+            // The audit log is the one exception, in the safe direction. 6.2
+            // gives it its own shape — `user_id, action, entity, entity_id,
+            // details, at` — and nothing ever rewrites a line of it, so it has
+            // no updated_* pair and nothing to void. Its actor column is
+            // `user_id`, which is the same fact `created_by` records elsewhere.
+            self::assertContains('user_id', $columns, 'the audit log must name its actor');
+            self::assertNotContains('updated_by', $columns, 'the audit log must not be updatable');
+            self::assertNotContains('is_voided', $columns, 'an audit line must not be voidable');
+
+            return;
+        }
+
+        foreach (['created_by', 'updated_at', 'updated_by', 'is_voided'] as $required) {
+            self::assertContains($required, $columns, sprintf('%s is missing %s', $table, $required));
+        }
+    }
+
+    public function test_the_tables_that_must_not_sync_are_absent_from_the_catalogue(): void
+    {
+        // Live sessions, the branch's own number counters and a held POS cart.
+        // Each would cause real damage if it crossed: shipped credentials, a
+        // receipt number issued twice, somebody else's basket.
+        foreach (['hms_sessions', 'hms_number_sequences', 'hms_sync_state', 'hms_pos_carts'] as $table) {
+            self::assertFalse(SyncCatalogue::isSynced($table), $table . ' must not sync');
+            self::assertNotSame([], self::$harness->database->columns($table), $table . ' should still exist');
+        }
+    }
+
+    public function test_a_table_outside_the_catalogue_cannot_be_named_in_a_push(): void
+    {
+        // A push arrives over the network and names its tables. The name cannot
+        // be bound as a parameter, so membership of the fixed catalogue is what
+        // stands between it and the SQL.
+        $this->expectException(\DomainException::class);
+
+        SyncCatalogue::assertSynced('hms_users; DROP TABLE hms_patients');
+    }
+
+    /** @return list<array{class-string}> */
+    public static function exposedContracts(): array
+    {
+        return array_map(static fn(string $c): array => [$c], (new Provider())->exposes());
+    }
+
+    #[DataProvider('exposedContracts')]
+    public function test_every_exposed_contract_resolves_from_outside_the_module(string $contract): void
+    {
+        // Exactly how a consumer reaches it: through the container, from the
+        // kernel scope. A contract accidentally bound with bindInternal() fails
+        // here rather than on a live request.
+        $service = self::$harness->resolve($contract);
+
+        self::assertInstanceOf($contract, $service);
+    }
+
+    public function test_module_json_exposes_exactly_what_the_provider_exposes(): void
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(\dirname(__DIR__, 2) . '/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $declared = $manifest['exposes'];
+        $actual   = (new Provider())->exposes();
+
+        sort($declared);
+        sort($actual);
+
+        // The manifest is what the kernel reads; the method is documentation.
+        // They drift the moment a thirteenth contract is added to one of them.
+        self::assertSame($actual, $declared);
+        self::assertSame($manifest['solves'], (new Provider())->solves());
+        self::assertSame($manifest['requires'], (new Provider())->requires());
+    }
+
+    public function test_every_route_handler_exists(): void
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(\dirname(__DIR__, 2) . '/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $routes = self::routesIn($manifest);
+
+        // Asserted, not assumed. This test used to read `routes[]` alone, and
+        // moving the authenticated routes into a `groups[]` entry quietly took
+        // it from checking eighty-nine handlers to checking three — still
+        // green, and no longer testing anything. A declared count is what makes
+        // that kind of silent narrowing fail instead of pass. Raise it when
+        // routes are added; never lower it to make a run go green.
+        self::assertCount(252, $routes, 'the manifest no longer declares 252 routes');
+
+        foreach ($routes as $route) {
+            [$class, $method] = explode('@', $route['handler']);
+
+            self::assertTrue(class_exists($class), $route['handler'] . ' — no such class');
+            self::assertTrue(
+                method_exists($class, $method),
+                $route['handler'] . ' — no such method',
+            );
+
+            // ROUTE_VERIFY_HANDLERS does this at boot in CI only. Here it is
+            // unconditional, because a 404 on one of eighty-nine routes is
+            // exactly the kind of thing nobody notices until a nurse does.
+            $reflection = new \ReflectionMethod($class, $method);
+            self::assertTrue($reflection->isPublic(), $route['handler'] . ' is not public');
+        }
+    }
+
+    /**
+     * Every route a manifest declares, however it is nested.
+     *
+     * `groups[]` is expanded by the kernel at boot, so a route inside one is a
+     * route like any other — and anything that reads the manifest itself has to
+     * descend, exactly as `GroupExpander` does.
+     *
+     * @param  array<string, mixed> $source
+     * @return list<array<string, mixed>>
+     */
+    private static function routesIn(array $source): array
+    {
+        $routes = array_values($source['routes'] ?? []);
+
+        foreach ($source['groups'] ?? [] as $group) {
+            $routes = [...$routes, ...self::routesIn($group)];
+        }
+
+        return $routes;
+    }
+
+    public function test_only_the_three_public_routes_sit_outside_the_auth_group(): void
+    {
+        $manifest = json_decode(
+            (string) file_get_contents(\dirname(__DIR__, 2) . '/module.json'),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        // WHICH ROUTES ARE UNAUTHENTICATED IS A SECURITY FACT, so it is stated
+        // here rather than left to be inferred by reading eighty-nine entries.
+        // Signing in cannot require a session; the two sync endpoints
+        // authenticate the BRANCH with its own key (SYNC-10), not a person.
+        $public = array_map(
+            static fn(array $r): string => $r['method'] . ' ' . $r['path'],
+            array_values($manifest['routes']),
+        );
+
+        sort($public);
+
+        self::assertSame(
+            ['POST /auth/login', 'POST /sync/pull', 'POST /sync/push'],
+            $public,
+            'a route was added outside the hms.auth group',
+        );
+
+        foreach ($manifest['routes'] as $route) {
+            self::assertNotContains('hms.auth', $route['filters'] ?? []);
+        }
+
+        // And everything else is behind it, named once on the group.
+        self::assertSame([['hms.auth']], array_map(
+            static fn(array $g): array => $g['filters'],
+            $manifest['groups'],
+        ));
+    }
+
+    public function test_a_repository_cannot_be_reached_from_outside_the_module(): void
+    {
+        // This is what keeps patient data behind the permission matrix rather
+        // than one make() away from it.
+        $this->expectException(ScopeViolationException::class);
+
+        self::$harness->container->make(PatientRepository::class);
+    }
+
+    public function test_the_module_owns_one_domain(): void
+    {
+        self::assertSame('hospital.operations', (new Provider())->solves());
+
+        // `http.client` is deliberately NOT a requirement anywhere — not on the
+        // module and not on a route either. A route's `requires[]` is validated
+        // at BOOT, so naming a domain no installed plugin solves fails the whole
+        // application's start-up; it narrows a request's dependency graph and
+        // cannot soften a dependency. POST /sync/now takes the port as a
+        // nullable constructor argument instead and refuses, in words, when it
+        // is absent.
+        self::assertSame(['database.management'], (new Provider())->requires());
+    }
+
+    public function test_the_twelve_contracts_are_all_interfaces_under_api_contracts(): void
+    {
+        foreach ((new Provider())->exposes() as $contract) {
+            self::assertTrue(interface_exists($contract), $contract);
+            self::assertStringStartsWith(
+                'Plugins\\Hospital\\API\\Contracts\\',
+                $contract,
+                'a published contract must live in API/Contracts/',
+            );
+        }
+
+        self::assertContains(Contracts\BillingServiceContract::class, (new Provider())->exposes());
+    }
+}

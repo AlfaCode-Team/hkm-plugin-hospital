@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\Domain\Services;
+
+use Plugins\Hospital\Domain\ValueObjects\CatalogKind;
+use Plugins\Hospital\Domain\ValueObjects\Money;
+
+/**
+ * FR-6.x: "The system ships empty. The Branch Admin enters all catalogs through
+ * simple screens, with CSV import for large lists."
+ *
+ * A hospital's first day is somebody typing in four hundred medicines. This
+ * reads the spreadsheet they already have.
+ *
+ * It parses and REPORTS; it never writes. Every row is validated and the bad
+ * ones come back with their line number and what was wrong with them, so the
+ * admin fixes the file rather than hunting for which of four hundred rows did
+ * not arrive. A file with one bad row still imports the other 399 — refusing
+ * the lot would mean a four-hundred-row file can never be imported at all.
+ */
+final class CsvCatalog
+{
+    /**
+     * The columns each catalog accepts. The first entry of each pair is the
+     * canonical name; a header is matched case-insensitively with spaces,
+     * hyphens and underscores treated alike, because "Sell Price", "sell_price"
+     * and "SELL-PRICE" are the same column to everyone except a computer.
+     *
+     * @var array<string, array{required: list<string>, optional: list<string>}>
+     */
+    private const array COLUMNS = [
+        'medicines'  => [
+            'required' => ['name', 'unit', 'sell_price'],
+            'optional' => ['form', 'strength', 'category', 'buy_price', 'reorder_level'],
+        ],
+        'lab-tests'  => [
+            'required' => ['name', 'price'],
+            'optional' => ['sample_type', 'notes'],
+        ],
+        'procedures' => [
+            'required' => ['name', 'price'],
+            'optional' => ['notes'],
+        ],
+        'services'   => [
+            'required' => ['name', 'price'],
+            'optional' => ['type', 'notes'],
+        ],
+    ];
+
+    /**
+     * @param  string $csv  the uploaded file's contents
+     * @return array{rows: list<array<string, mixed>>, errors: list<array{line: int, message: string}>}
+     */
+    public static function parse(CatalogKind $kind, string $csv): array
+    {
+        $spec    = self::COLUMNS[$kind->value];
+        $lines   = self::lines($csv);
+        $rows    = [];
+        $errors  = [];
+
+        if ($lines === []) {
+            return ['rows' => [], 'errors' => [['line' => 0, 'message' => 'The file is empty.']]];
+        }
+
+        $header  = self::header(array_shift($lines), $spec);
+        $missing = array_diff($spec['required'], array_values($header));
+
+        if ($missing !== []) {
+            return ['rows' => [], 'errors' => [[
+                'line'    => 1,
+                'message' => sprintf(
+                    'The file is missing these columns: %s. Expected a header row with at least: %s.',
+                    implode(', ', $missing),
+                    implode(', ', $spec['required']),
+                ),
+            ]]];
+        }
+
+        $seen = [];
+
+        foreach ($lines as $offset => $fields) {
+            $line = $offset + 2;                       // +1 for the header, +1 for 1-based
+            $row  = [];
+
+            foreach ($header as $index => $column) {
+                $row[$column] = trim((string) ($fields[$index] ?? ''));
+            }
+
+            try {
+                $parsed = self::row($kind, $row, $spec);
+            } catch (\DomainException $e) {
+                $errors[] = ['line' => $line, 'message' => $e->getMessage()];
+                continue;
+            }
+
+            // A name repeated inside one file is a mistake in the file. Letting
+            // it through would create two catalogue entries a user then has to
+            // tell apart on the prescribing screen.
+            $key = strtolower($parsed['name']);
+
+            if (isset($seen[$key])) {
+                $errors[] = ['line' => $line, 'message' => sprintf(
+                    '"%s" also appears on line %d of this file.',
+                    $parsed['name'],
+                    $seen[$key],
+                )];
+                continue;
+            }
+
+            $seen[$key] = $line;
+            $rows[]     = $parsed;
+        }
+
+        return ['rows' => $rows, 'errors' => $errors];
+    }
+
+    /**
+     * @param  array{required: list<string>, optional: list<string>} $spec
+     * @return array<string, mixed>
+     * @throws \DomainException
+     */
+    private static function row(CatalogKind $kind, array $row, array $spec): array
+    {
+        $name = trim((string) ($row['name'] ?? ''));
+
+        if ($name === '') {
+            throw new \DomainException('The name is blank.');
+        }
+
+        $out = ['name' => $name];
+
+        foreach ([...$spec['required'], ...$spec['optional']] as $column) {
+            if ($column === 'name') {
+                continue;
+            }
+
+            $value = $row[$column] ?? '';
+
+            if ($value === '') {
+                continue;
+            }
+
+            // THE CSV'S NAME IS NOT ALWAYS THE COLUMN'S NAME. A services
+            // file's header says `type`, which is what an operator writes and
+            // what the import help offers — but the column
+            // `CatalogService::columnsFrom()` reads is `service_type`. Emitted
+            // under the header's own name, the value was parsed, validated and
+            // then silently dropped: every service imported from a CSV had a
+            // blank kind, and `CsvCatalogTest` passed because it asserted the
+            // price and never the type.
+            $key = $column === 'type' ? 'service_type' : $column;
+
+            $out[$key] = match ($column) {
+                'price', 'sell_price', 'buy_price' => Money::parse($value, $column)->amount,
+                'reorder_level'                    => self::count($value),
+                default                            => $value,
+            };
+        }
+
+        foreach ($spec['required'] as $column) {
+            if (!\array_key_exists($column, $out)) {
+                throw new \DomainException(sprintf('%s is required and was blank.', $column));
+            }
+        }
+
+        // A medicine with a selling price below its buying price is legal and
+        // is almost always a transposed pair of columns. The profit report
+        // (8.2) would otherwise show a loss on every sale of it.
+        if ($kind === CatalogKind::Medicine
+            && isset($out['buy_price'], $out['sell_price'])
+            && $out['buy_price'] > $out['sell_price']) {
+            throw new \DomainException(sprintf(
+                'The buying price (%d) is above the selling price (%d). Check the columns are the right way round.',
+                $out['buy_price'],
+                $out['sell_price'],
+            ));
+        }
+
+        return $out;
+    }
+
+    private static function count(string $value): int
+    {
+        $clean = str_replace([',', ' '], '', $value);
+
+        if (preg_match('/^\d+$/', $clean) !== 1) {
+            throw new \DomainException(sprintf('"%s" is not a whole number.', $value));
+        }
+
+        return (int) $clean;
+    }
+
+    /**
+     * @param  array{required: list<string>, optional: list<string>} $spec
+     * @return array<int, string>  column index => canonical name
+     */
+    private static function header(array $fields, array $spec): array
+    {
+        $known = [];
+
+        foreach ([...$spec['required'], ...$spec['optional']] as $column) {
+            $known[self::normalise($column)] = $column;
+        }
+
+        $header = [];
+
+        foreach ($fields as $index => $raw) {
+            $key = self::normalise((string) $raw);
+
+            if (isset($known[$key])) {
+                $header[$index] = $known[$key];
+            }
+        }
+
+        return $header;
+    }
+
+    private static function normalise(string $value): string
+    {
+        // A UTF-8 BOM on the first header cell is what Excel writes, and it
+        // would otherwise make column one unrecognisable in every exported file.
+        $value = str_replace("\u{FEFF}", '', $value);
+
+        return strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', trim($value)));
+    }
+
+    /** @return list<list<string>> */
+    private static function lines(string $csv): array
+    {
+        $handle = fopen('php://memory', 'r+');
+
+        if ($handle === false) {
+            throw new \RuntimeException('Could not open a buffer to read the CSV.');
+        }
+
+        fwrite($handle, $csv);
+        rewind($handle);
+
+        $rows = [];
+
+        while (($fields = fgetcsv($handle, 0, ',', '"', '')) !== false) {
+            // fgetcsv returns [null] for a blank line.
+            if ($fields === [null] || $fields === []) {
+                continue;
+            }
+
+            $rows[] = array_map(static fn(mixed $f): string => (string) $f, $fields);
+        }
+
+        fclose($handle);
+
+        return $rows;
+    }
+}

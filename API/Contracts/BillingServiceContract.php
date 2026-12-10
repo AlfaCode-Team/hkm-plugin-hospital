@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Plugins\Hospital\API\Contracts;
+
+use Plugins\Hospital\Application\Context\HospitalContext;
+use Plugins\Hospital\Application\Context\WriteStamp;
+use Plugins\Hospital\Application\Services\ChargeLine;
+
+/**
+ * SRS 5.9 — the bill, the cash, the receipt and the debt.
+ *
+ * ONE BILL PER VISIT (FR-9.1), raised on the first charge and added to as the
+ * patient moves through the building. For an inpatient it stays open until
+ * discharge (4.3).
+ */
+interface BillingServiceContract
+{
+    /**
+     * The visit's bill with its lines and payments — the cashier's one screen
+     * (FR-9.1).
+     *
+     * @return array{bill: array<string, mixed>, items: list<array<string, mixed>>, payments: list<array<string, mixed>>, byCategory: array<string, int>}
+     */
+    public function forVisit(HospitalContext $context, string $visitId): array;
+
+    /** @return array{bill: array<string, mixed>, items: list<array<string, mixed>>, payments: list<array<string, mixed>>, byCategory: array<string, int>} */
+    public function show(HospitalContext $context, string $billId): array;
+
+    /**
+     * Put charges on a visit's bill, raising the bill if it has none yet.
+     *
+     * Called by the lab, procedure and prescribing paths rather than by a
+     * screen, which is why it takes a stamp: the charge must land inside the
+     * SAME transaction and under the SAME revision as the order that caused it.
+     * A test ordered without its charge, or charged without its order, is a
+     * discrepancy nothing would ever detect.
+     *
+     * Idempotent per `ChargeLine::$sourceId`: a line whose source is already on
+     * the bill is skipped.
+     *
+     * @param  list<ChargeLine> $lines
+     * @return string the bill id
+     */
+    public function charge(HospitalContext $context, WriteStamp $stamp, string $visitId, array $lines): string;
+
+    /**
+     * FR-9.2 and FR-9.3: take cash and print a receipt. Also FR-9.6's "clear a
+     * bill" — a later payment against a debt is this same call.
+     *
+     * @param  array<string, mixed> $input  amount, tendered, note
+     * @return array{payment: array<string, mixed>, bill: array<string, mixed>, change: int, receipt: array<string, mixed>}
+     */
+    public function pay(HospitalContext $context, string $billId, array $input): array;
+
+    /**
+     * FR-9.5: the debtors list, with the ageing 8.2 asks for.
+     *
+     * @param  array<string, mixed> $filters  page, per_page
+     * @return array{data: list<array<string, mixed>>, page: int, perPage: int, total: int, owed: int}
+     */
+    public function debtors(HospitalContext $context, array $filters): array;
+
+    /**
+     * FR-9.4: the invoice, before payment.
+     *
+     * @return array<string, mixed> a printable document
+     */
+    public function invoice(HospitalContext $context, string $billId): array;
+
+    /**
+     * FR-9.3 and FR-9.7: a receipt, and a reprint marked DUPLICATE.
+     *
+     * @return array<string, mixed> a printable document
+     */
+    public function receipt(HospitalContext $context, string $paymentId): array;
+
+    /**
+     * FR-9.8: "Must not allow editing a paid receipt. Corrections are made by
+     * voiding with a reason and issuing a new one."
+     *
+     * @param array<string, mixed> $input  reason
+     */
+    public function voidBill(HospitalContext $context, string $billId, array $input): void;
+
+    /** Void one payment — a miskeyed amount, before the patient has left. */
+    public function voidPayment(HospitalContext $context, string $paymentId, array $input): void;
+
+    /**
+     * Write a debt off.
+     *
+     * NOT the same as voiding the bill. A void says the charge never should
+     * have existed; a write-off says it was right and will not be collected.
+     * The first erases the revenue, the second records a loss — and a hospital
+     * that cannot tell them apart cannot say how much it is giving away.
+     *
+     * Requires a CONSUMED approval ({@see ApprovalServiceContract}). Only the
+     * owner may approve one, and never their own.
+     *
+     * @param  array<string, mixed> $input  reason
+     * @return array{bill: array<string, mixed>, writtenOff: int}
+     */
+    public function writeOff(HospitalContext $context, string $billId, array $input): array;
+
+    /**
+     * The slip a patient hands the guard on the way out.
+     *
+     * Carries ONE fact — whether anything is still owed — and deliberately no
+     * clinical detail, because it is read by somebody with no business
+     * knowing why the patient came.
+     *
+     * @return array<string, mixed> a printable document
+     */
+    public function gatePass(HospitalContext $context, string $visitId): array;
+
+    /**
+     * 4.1 step 8: "The visit is closed when everything is paid (or the balance
+     * is moved to debt) and the patient is discharged."
+     *
+     * @return array{visit: array<string, mixed>, bill: ?array<string, mixed>}
+     */
+    public function closeVisit(HospitalContext $context, string $visitId, array $input): array;
+
+    /**
+     * @param  array<string, mixed> $filters  status, from, to, visit_id, patient_id, counter_only
+     * @return array{data: list<array<string, mixed>>, page: int, perPage: int, total: int}
+     */
+    public function listBills(HospitalContext $context, array $filters): array;
+}

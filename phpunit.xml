@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/13.2/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         failOnWarning="true"
+         failOnRisky="true"
+         cacheDirectory=".phpunit.cache">
+    <testsuites>
+        <!-- The rule engines of SRS 3.2, 3.3, 4.2, 5.2, 5.4, 5.7 and 5.9.
+             Pure functions over data: no database, no clock, no I/O. -->
+        <testsuite name="domain">
+            <directory>tests/Domain</directory>
+        </testsuite>
+        <!-- The real schema, the real migrations, the real adapter. These are
+             what catch a column that does not exist and SQL a driver refuses. -->
+        <testsuite name="integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+    </testsuites>
+    <!-- The suite builds a throwaway database and a fresh container per test
+         class, and PHP's 128M default is reached somewhere past four hundred
+         tests. Measured, not guessed: any one of these classes runs in under
+         30MB on its own — it is the accumulation across the run, not any one
+         test, and not the size of the compiled manifests. -->
+    <php>
+        <ini name="memory_limit" value="512M"/>
+    </php>
+
+    <source>
+        <include>
+            <directory suffix=".php">API</directory>
+            <directory suffix=".php">Application</directory>
+            <directory suffix=".php">Domain</directory>
+            <directory suffix=".php">Infrastructure</directory>
+        </include>
+    </source>
+</phpunit>
