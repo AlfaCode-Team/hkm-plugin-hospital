@@ -241,9 +241,61 @@ final class SyncRepository extends HospitalRepository
      * @param  array<string, mixed> $row  a whole row, including its id
      * @return string 'inserted' | 'updated' | 'ignored'
      */
+    /**
+     * Tables a BRANCH may never write, however new its row claims to be.
+     *
+     * The cloud owns staff accounts and role assignments: there is no screen on
+     * a branch node that edits either, so nothing legitimate is lost by
+     * refusing them, and what is gained is the end of a very bad failure.
+     *
+     * A branch replica deliberately holds `hms_users` with the password hash
+     * blanked — it never authenticates anybody locally, so a real hash there
+     * would be a credential that is never read and can still be stolen off a
+     * machine that sits in a back office. That makes a redacted row a row that
+     * is NO LONGER TRUE, and {@see applyIncoming()} settles a shared-table
+     * collision from a branch on `updated_at`: a redacted row with a newer
+     * stamp WINS and overwrites the real bcrypt hash with an empty string.
+     * Every member of staff is then locked out of the whole system, from a node
+     * that was only syncing as designed.
+     *
+     * The node's own `SyncRedaction` already declines to send these, so a
+     * correct branch never reaches this check. That is exactly why the check
+     * belongs here as well: the cloud is the side that cannot be reinstalled
+     * from a backup in an afternoon, and it must not depend on every branch
+     * server in the country running the build that behaves.
+     */
+    private const array BRANCH_MAY_NOT_WRITE = [
+        'hms_users',
+        'hms_user_roles',
+    ];
+
+    /**
+     * Columns a BRANCH may never write on a table it is otherwise allowed to.
+     *
+     * `hms_branches.sync_key_hash` is the digest of the credential a branch
+     * server authenticates with. Only the Owner issues one
+     * ({@see \Plugins\Hospital\Application\Services\AdminService::issueBranchSyncKey()}),
+     * and a branch that could write the column could grant itself — or revoke
+     * another branch's — access to the cloud.
+     */
+    private const array BRANCH_MAY_NOT_WRITE_COLUMNS = [
+        'hms_branches' => ['sync_key_hash'],
+    ];
+
     public function applyIncoming(string $table, array $row, WriteStamp $stamp, bool $fromCloud): string
     {
         SyncCatalogue::assertSynced($table);
+
+        if (!$fromCloud) {
+            // This node is the cloud and the row came up from a branch.
+            if (\in_array($table, self::BRANCH_MAY_NOT_WRITE, true)) {
+                return 'ignored';
+            }
+
+            foreach (self::BRANCH_MAY_NOT_WRITE_COLUMNS[$table] ?? [] as $column) {
+                unset($row[$column]);
+            }
+        }
 
         return $this->guard('apply an incoming row', function () use ($table, $row, $stamp, $fromCloud): string {
             $id = (string) ($row['id'] ?? '');

@@ -34,7 +34,7 @@ final class BranchRepository extends HospitalRepository
                 ['id' => $id, 'live' => 0],
             );
 
-            return $row === null ? null : self::normalise($row, ['is_active']);
+            return $row === null ? null : self::present($row);
         });
     }
 
@@ -47,7 +47,7 @@ final class BranchRepository extends HospitalRepository
                 ['code' => strtoupper(trim($code)), 'live' => 0],
             );
 
-            return $row === null ? null : self::normalise($row, ['is_active']);
+            return $row === null ? null : self::present($row);
         });
     }
 
@@ -75,7 +75,7 @@ final class BranchRepository extends HospitalRepository
                 ['hash' => hash('sha256', $presented), 'active' => 1, 'live' => 0],
             );
 
-            return $row === null ? null : self::normalise($row, ['is_active']);
+            return $row === null ? null : self::present($row);
         });
     }
 
@@ -117,8 +117,39 @@ final class BranchRepository extends HospitalRepository
                 $params['active'] = 1;
             }
 
-            return self::normaliseAll($this->db->query($sql . ' ORDER BY name ASC', $params), ['is_active']);
+            return array_map(
+                static fn(array $row): array => self::present($row),
+                $this->db->query($sql . ' ORDER BY name ASC', $params),
+            );
         });
+    }
+
+    /**
+     * A branch row as the rest of the system may see it.
+     *
+     * `sync_key_hash` NEVER LEAVES THIS CLASS. It is the digest of the
+     * credential a branch server authenticates its synchronisation with, and
+     * every read here fans out to somewhere a person can read: the Branches
+     * screen, the sign-in response, `GET /auth/me`. A digest is not the key, so
+     * holding one does not let anybody sync — but it is an offline guessing
+     * target handed to every member of staff who logs in, and it is of no use to
+     * any of them. {@see findBySyncKey()} matches on the digest in SQL and does
+     * not read it back, so nothing in the module needs the value.
+     *
+     * What callers legitimately want to know is whether a key was ever issued —
+     * the Branches screen shows exactly that — so the column is replaced by the
+     * one bit it was being read for, rather than removed and missed.
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function present(array $row): array
+    {
+        $row['has_sync_key'] = ($row['sync_key_hash'] ?? null) !== null
+            && (string) $row['sync_key_hash'] !== '';
+        unset($row['sync_key_hash']);
+
+        return self::normalise($row, ['is_active', 'has_sync_key']);
     }
 
     /** @param array<string, mixed> $columns */

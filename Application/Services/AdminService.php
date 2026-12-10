@@ -261,21 +261,42 @@ final readonly class AdminService implements AdminServiceContract
     {
         $context->assertCan('admin', AccessLevel::All);
 
-        $pairs = \is_array($input['settings'] ?? null) ? $input['settings'] : $input;
-        $saved = [];
+        $pairs   = \is_array($input['settings'] ?? null) ? $input['settings'] : $input;
+        $saved   = [];
+        $unknown = [];
 
         foreach ($pairs as $key => $value) {
             $key = trim((string) $key);
 
-            // The key reaches a unique index and an API response. Bounded to
-            // the shape the module writes, so nothing arbitrary can be stored
-            // under a name a later reader would mistake for a real setting.
-            if (preg_match('/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/', $key) !== 1) {
+            // A key the module does not READ is not a setting. This used to
+            // accept anything shaped like `a.b`, so `recipt.footer` was
+            // validated, stored, audited and answered 200 — and then read by
+            // nobody, for ever. The administrator saw the save succeed and had
+            // no way to learn the receipt footer was still the default.
+            //
+            // The envelope carries the whole form, so a key that is simply not
+            // a setting (a CSRF field, the submit button) must not fail the
+            // save; only something that LOOKS like a setting and is not gets
+            // named back, because that is the typo worth hearing about.
+            if (!HospitalSettings::knows($key)) {
+                if (preg_match('/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/', $key) === 1) {
+                    $unknown[] = $key;
+                }
+
                 continue;
             }
 
             $this->validateSetting($key, $value);
             $saved[$key] = $value;
+        }
+
+        if ($unknown !== []) {
+            throw Input::refuse(
+                'settings',
+                \count($unknown) === 1
+                    ? sprintf('There is no setting called "%s".', $unknown[0])
+                    : sprintf('There are no settings called %s.', '"' . implode('", "', $unknown) . '"'),
+            );
         }
 
         if ($saved === []) {

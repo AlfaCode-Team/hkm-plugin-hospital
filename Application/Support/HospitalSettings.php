@@ -29,6 +29,49 @@ use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
  */
 final readonly class HospitalSettings
 {
+    /**
+     * Every setting key this class reads — the whole vocabulary.
+     *
+     * WHY A LIST AND NOT A PATTERN. The write side
+     * ({@see \Plugins\Hospital\Application\Services\AdminService::saveSettings()})
+     * used to accept any key shaped like `a.b`, which meant a typo —
+     * `recipt.footer`, `sync.batchsize` — was validated, stored, audited and
+     * answered 200, and then read by nobody for ever. The administrator saw the
+     * save succeed and had no way to learn the receipt footer was still the
+     * default. A key that nothing here reads is not a setting, and the only
+     * place that knows which keys are read is this file.
+     *
+     * Adding a setting means adding its key here and the accessor below. The
+     * list is asserted against the accessors by the test suite, so the two
+     * cannot drift.
+     *
+     * @var list<string>
+     */
+    public const array KEYS = [
+        'hospital.name',
+        'hospital.address',
+        'hospital.phone',
+        'hospital.logo',
+        'receipt.footer',
+        'shift.day_start',
+        'shift.night_start',
+        'vitals.ranges',
+        'lab.hold_until_paid',
+        'stock.allow_negative',
+        'pos.void_needs_admin',
+        'security.idle_minutes',
+        'security.max_attempts',
+        'security.lockout_minutes',
+        'sync.interval_seconds',
+        'sync.batch_size',
+    ];
+
+    /** Is this a key the module actually reads? */
+    public static function knows(string $key): bool
+    {
+        return \in_array($key, self::KEYS, true);
+    }
+
     /** @param array<string, mixed> $values */
     private function __construct(private array $values)
     {
