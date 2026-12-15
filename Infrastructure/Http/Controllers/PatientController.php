@@ -45,7 +45,7 @@ final class PatientController
     /** FR-1.3's warning, asked for as the desk types. */
     public function duplicates(Request $request): Response
     {
-        return Response::json($this->patients->possibleDuplicates(HospitalContext::fromRequest($request), $request->queryAll()));
+        return Response::json($this->patients->duplicateSearch(HospitalContext::fromRequest($request), $request->queryAll()));
     }
 
     public function setPrivate(Request $request, string $id): Response

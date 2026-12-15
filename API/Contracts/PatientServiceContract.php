@@ -43,6 +43,19 @@ interface PatientServiceContract
     public function possibleDuplicates(HospitalContext $context, array $input): array;
 
     /**
+     * The same search, flattened to one row per patient, for a SCREEN.
+     *
+     * Each row is the patient's own columns plus `match_score` and
+     * `matched_on`. See the implementation for why this is a second method and
+     * not a change to the one above: the registration form and `register()`
+     * both read the nested shape.
+     *
+     * @param  array<string, mixed> $filters  full_name, phone
+     * @return list<array<string, mixed>>
+     */
+    public function duplicateSearch(HospitalContext $context, array $filters): array;
+
+    /**
      * FR-1.6: "editing patient details with an audit trail."
      *
      * @param array<string, mixed> $changes

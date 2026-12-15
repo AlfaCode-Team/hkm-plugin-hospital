@@ -98,6 +98,72 @@ final readonly class PatientService implements PatientServiceContract
         );
     }
 
+    /**
+     * THE SAME SEARCH, AS ROWS SOMEBODY CAN LOOK AT.
+     *
+     * {@see possibleDuplicates()} answers `{score, patient}` per hit, which is
+     * the right shape for the DESK: the registration form reads the score to
+     * decide whether to warn, and `register()` returns the same nested pairs
+     * inside its own reply. Both depend on it, so it does not change.
+     *
+     * A SCREEN cannot render it. A console list draws one row per record from
+     * that record's own scalar columns, so a nested `patient` is dropped and a
+     * screen built on it would print a column of bare scores with no names
+     * beside them. That is why `/patients/duplicates` had no row in the
+     * sidebar: the endpoint existed and there was nothing worth showing.
+     *
+     * So this flattens the pair — the patient's own columns, plus the two
+     * things only the comparison knows:
+     *
+     *   match_score  how close it is, 0 to 1
+     *   matched_on   WHICH of the two things matched, in words. A desk
+     *                deciding whether these are one person needs to know
+     *                whether it is the phone that matched or the name, and
+     *                the score alone cannot say: 0.75 is "same phone, same
+     *                surname" and so is nothing else.
+     *
+     * @param  array<string, mixed> $filters  full_name, phone
+     * @return list<array<string, mixed>>
+     */
+    public function duplicateSearch(HospitalContext $context, array $filters): array
+    {
+        $name  = trim((string) ($filters['full_name'] ?? ''));
+        $phone = trim((string) ($filters['phone'] ?? ''));
+
+        $out = [];
+
+        foreach ($this->possibleDuplicates($context, $filters) as $hit) {
+            $patient = (array) ($hit['patient'] ?? []);
+
+            if ($patient === []) {
+                continue;
+            }
+
+            $score = (float) ($hit['score'] ?? 0.0);
+
+            // Recomputed from the KEYS rather than inferred from the score,
+            // because a score is a total and cannot be taken apart again.
+            $samePhone = $phone !== ''
+                && DuplicateMatch::phoneKey($phone) !== ''
+                && DuplicateMatch::phoneKey((string) ($patient['phone'] ?? '')) === DuplicateMatch::phoneKey($phone);
+
+            $sameName = $name !== ''
+                && DuplicateMatch::nameKey((string) ($patient['full_name'] ?? '')) === DuplicateMatch::nameKey($name);
+
+            $out[] = $patient + [
+                'match_score' => round($score, 2),
+                'matched_on'  => match (true) {
+                    $samePhone && $sameName => 'Name and phone',
+                    $samePhone              => 'Phone',
+                    $sameName               => 'Name',
+                    default                 => 'Similar name',
+                },
+            ];
+        }
+
+        return $out;
+    }
+
     public function register(HospitalContext $context, array $input): array
     {
         $context->assertCan('patients', AccessLevel::All);

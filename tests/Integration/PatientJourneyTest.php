@@ -362,6 +362,49 @@ final class PatientJourneyTest extends TestCase
         self::assertSame('RS-000001', $second['possibleDuplicates'][0]['patient']['patient_no']);
     }
 
+    public function test_the_duplicate_search_answers_flat_rows_a_screen_can_draw(): void
+    {
+        // `possibleDuplicates()` answers `{score, patient}`, which the desk
+        // reads and a LIST cannot: a console row is built from a record's own
+        // scalar columns, so a nested patient is dropped and the screen draws
+        // a column of bare scores. `duplicateSearch()` is the flat twin, and
+        // this is the shape the Possible duplicates screen depends on.
+        $this->hms->patients()->register($this->cashier, [
+            'full_name' => 'Amina Nakato',
+            'phone'     => '0772123456',
+        ]);
+
+        $rows = $this->hms->patients()->duplicateSearch($this->cashier, [
+            'full_name' => 'AMINA NAKATO',
+            'phone'     => '+256772123456',
+        ]);
+
+        self::assertCount(1, $rows);
+
+        $row = $rows[0];
+
+        // FLAT: the patient's own columns sit at the top level, so the row
+        // spec's `full_name`/`patient_no`/`phone` resolve.
+        self::assertSame('RS-000001', $row['patient_no']);
+        self::assertSame('Amina Nakato', $row['full_name']);
+        self::assertArrayNotHasKey('patient', $row);
+        self::assertArrayNotHasKey('score', $row);
+
+        // The two things only the comparison knows.
+        self::assertGreaterThan(0.0, $row['match_score']);
+        self::assertSame('Name and phone', $row['matched_on']);
+    }
+
+    public function test_the_duplicate_search_is_empty_until_it_is_asked(): void
+    {
+        // The screen opens with no name and no phone, and must answer an
+        // empty list rather than the whole register — which is why its nav row
+        // says so in its `empty` line instead of looking broken.
+        $this->hms->patients()->register($this->cashier, ['full_name' => 'Amina Nakato']);
+
+        self::assertSame([], $this->hms->patients()->duplicateSearch($this->cashier, []));
+    }
+
     public function test_a_doctor_cannot_take_money_and_a_cashier_cannot_enter_a_diagnosis(): void
     {
         // 9.4: "Every role sees only the screens allowed for it."
