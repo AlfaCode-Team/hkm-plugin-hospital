@@ -42,7 +42,10 @@ final class PermissionMatrixTest extends TestCase
             ['triage', 'consultations', ''],
             ['admin', 'admin', 'all'],
             ['owner', 'admin', 'all'],
-            ['owner', 'billing', 'view'],     // the owner watches, the cashier handles
+            // The owner and the administrator hold every module outright. The
+            // two differ by SCOPE, not level — asserted in full below.
+            ['owner', 'billing', 'all'],
+            ['owner', 'consultations', 'all'],
             ['doctor', 'admin', ''],
         ];
     }
@@ -94,6 +97,48 @@ final class PermissionMatrixTest extends TestCase
 
         // The owner is the only role that crosses branches (3.1).
         self::assertSame(Scope::Global, PermissionMatrix::forRole(Role::Owner, 'admin')->scope);
+    }
+
+    public function test_the_owner_and_the_administrator_hold_every_module(): void
+    {
+        // The two accounts that run the hospital can finish any job in it.
+        // Asserted over EVERY module rather than a sample, because the failure
+        // this guards against is a new module added with a thoughtful clinical
+        // row and a forgotten owner cell — which reads as "the owner cannot
+        // use the feature they paid for" and is reported as a bug, not as a
+        // permission.
+        foreach (PermissionMatrix::modules() as $module) {
+            self::assertSame(
+                AccessLevel::All,
+                PermissionMatrix::forRole(Role::Owner, $module)->level,
+                "owner / {$module}",
+            );
+            self::assertSame(
+                AccessLevel::All,
+                PermissionMatrix::forRole(Role::Admin, $module)->level,
+                "admin / {$module}",
+            );
+        }
+    }
+
+    public function test_the_owner_and_the_administrator_differ_by_scope_not_level(): void
+    {
+        // Having widened both to 'A' everywhere, SCOPE is the only thing left
+        // telling them apart — so it is the thing worth asserting. The owner
+        // sees every branch; the administrator sees the one they are signed in
+        // to. Collapse that and the two roles become the same role.
+        foreach (PermissionMatrix::modules() as $module) {
+            self::assertSame(
+                Scope::Global,
+                PermissionMatrix::forRole(Role::Owner, $module)->scope,
+                "owner / {$module} should reach every branch",
+            );
+            self::assertSame(
+                Scope::Branch,
+                PermissionMatrix::forRole(Role::Admin, $module)->scope,
+                "admin / {$module} should stop at their own branch",
+            );
+        }
     }
 
     public function test_an_owner_who_is_also_a_cashier_still_reads_every_shift(): void

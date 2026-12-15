@@ -33,32 +33,61 @@ final class PermissionMatrix
     private const array MATRIX = [
         // ── The eight roles of SRS 3.1 ──────────────────────────────────────
         'patients'      => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'V', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'V', 'nurse' => 'V',
             'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
         ],
         'visits'        => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'C', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'C', 'nurse' => 'C',
             'doctor' => 'C', 'lab' => 'C', 'pharmacy' => 'C',
             'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'V', 'records' => 'V',
         ],
+        // ════════════════════════════════════════════════════════════════════
+        // `owner` AND `admin` ARE 'A' ON EVERY MODULE — the clinical ones too
+        // ════════════════════════════════════════════════════════════════════
+        //
+        // Until December 2026 `admin` was 'V' on vitals, consultations and lab,
+        // and `owner` was 'V' on 23 of the 28 modules — on the reasoning that an
+        // administrator configures a department rather than working in it, and
+        // an owner reads the hospital rather than working in it at all. In
+        // practice that made the owner's console a gallery: measured on the
+        // real declaration tables, the owner could see 98 of 100 screens and
+        // press 49 of 250 buttons, so the person who had bought the system
+        // could not add a medicine to their own price list.
+        //
+        // The hospital asked for the opposite and that decision stands. These
+        // two are the accounts that have to be able to finish any job in the
+        // building: a clinic where the only doctor has gone home still has to
+        // be able to close a consultation, and nobody wants to be told the
+        // person with every other right in the system cannot.
+        //
+        // What keeps this honest is NOT the permission — it is the write stamp.
+        // Every row records the signed-in user who made it, so a consultation
+        // written by the owner is a consultation visibly written by the owner.
+        // Nothing is hidden by allowing it.
+        //
+        // The two roles are still NOT the same thing, and the difference is
+        // SCOPE, not level: `Role::seesEveryBranch()` is true only for owner,
+        // so `forRole()` hands the owner `Scope::Global` and the administrator
+        // `Scope::Branch` (SCOPES, below, pins that). Owner is "everything,
+        // everywhere"; admin is "everything, in this branch".
         'vitals'        => [
-            'owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => 'A', 'nurse' => 'A',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'A', 'nurse' => 'A',
             'doctor' => 'V', 'lab' => '', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => 'A', 'theatre' => 'V', 'bloodbank' => '', 'records' => '',
         ],
         'consultations' => [
-            'owner' => 'V', 'admin' => 'V', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
             'doctor' => 'A', 'lab' => '', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'V', 'bloodbank' => '', 'records' => 'V',
         ],
         'lab'           => [
-            'owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
             'doctor' => 'C', 'lab' => 'A', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'C', 'records' => '',
         ],
         'procedures'    => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'A',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'A',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
             'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'A', 'bloodbank' => '', 'records' => '',
         ],
@@ -67,7 +96,7 @@ final class PermissionMatrix
         // remaining 'C' on procedures — the ward IS the nurse's screen.
         // A midwife runs the maternity ward on exactly the same terms.
         'inpatient'     => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'A',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'A',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'A', 'theatre' => 'C', 'bloodbank' => 'V', 'records' => 'V',
         ],
@@ -75,7 +104,7 @@ final class PermissionMatrix
         // a scan, a delivery, a theatre list — which is a 'C', the same as the
         // pharmacy's. Taking payment and reversing one stays with the desk.
         'billing'       => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => 'C',
             'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
         ],
@@ -87,22 +116,22 @@ final class PermissionMatrix
         // consulting room, so they create too. Only an admin edits the rota
         // or decides leave — both are management, not clinical, acts.
         'appointments'  => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => 'V', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => 'V', 'nurse' => 'C',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
             'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => '', 'records' => 'V',
         ],
         'payers'        => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => 'V',
         ],
         'debts'         => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
         ],
         'stock'         => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
             'doctor' => 'V', 'lab' => '', 'pharmacy' => 'A',
             'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
         ],
@@ -111,12 +140,12 @@ final class PermissionMatrix
         // an order is the hospital's money and a stock take posts
         // irreversible adjustments.
         'procurement'   => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
             'doctor' => '', 'lab' => 'V', 'pharmacy' => 'C',
             'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => '',
         ],
         'pos'           => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => 'A',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
         ],
@@ -124,12 +153,12 @@ final class PermissionMatrix
         // a till reconciles against cash in a drawer (3.3), and the bank
         // reconciles against somebody else's statement. Different job.
         'accounting'    => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
         ],
         'expenses'      => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
         ],
@@ -138,7 +167,7 @@ final class PermissionMatrix
         // retiring equipment is the administrator's. An X-ray tube, an
         // anaesthetic machine and a blood fridge are the same arrangement.
         'assets'        => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'C',
             'doctor' => 'V', 'lab' => 'C', 'pharmacy' => 'C',
             'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
         ],
@@ -178,15 +207,15 @@ final class PermissionMatrix
         // Each row follows the same shape as the eight above: the department
         // that OWNS the work gets 'A', the clinician who ORDERS it gets 'C',
         // and everybody who needs to read a result to treat the patient gets
-        // 'V'. The administrator is 'A' everywhere because the administrator
-        // configures the department; the owner is 'V' because an owner reads
-        // the hospital and does not work in it.
+        // 'V'. The owner and the administrator are 'A' everywhere, for the
+        // reason given at the head of the table — they differ by scope, not by
+        // level.
 
         // Imaging. The radiographer runs the room and reports the study; a
         // doctor ORDERS one and reads it back. A nurse and a midwife read a
         // report to nurse the patient. Nobody else has any business in it.
         'radiology'     => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
             'radiographer' => 'A', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => '', 'records' => 'V',
         ],
@@ -196,7 +225,7 @@ final class PermissionMatrix
         // conducts the delivery and the doctor is called to a complication,
         // so 'A' is hers and 'C' is the doctor's.
         'maternity'     => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'C',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
             'radiographer' => 'V', 'midwife' => 'A', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'V',
         ],
@@ -205,7 +234,7 @@ final class PermissionMatrix
         // Theatre staff run the list and the count; the surgeon writes the
         // operation note, which is why the doctor is 'C' and not 'V'.
         'theatre'       => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
             'doctor' => 'C', 'lab' => '', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'A', 'bloodbank' => 'V', 'records' => 'V',
         ],
@@ -215,7 +244,7 @@ final class PermissionMatrix
         // transfusion at the bedside, so nursing is 'C' here — a transfusion
         // reaction is recorded by whoever is standing there.
         'bloodbank'     => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
             'doctor' => 'C', 'lab' => 'C', 'pharmacy' => '',
             'radiographer' => '', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'A', 'records' => 'V',
         ],
@@ -225,7 +254,7 @@ final class PermissionMatrix
         // diagnosis as they write it. Everybody clinical may READ a code,
         // because an uncoded allergy or comorbidity is a safety problem.
         'coding'        => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'V',
             'doctor' => 'C', 'lab' => 'V', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
         ],
@@ -249,7 +278,7 @@ final class PermissionMatrix
         // here is the right to initiate and reconcile a collection, never to
         // change where the money lands.
         'mobilemoney'   => [
-            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
             'doctor' => '', 'lab' => '', 'pharmacy' => 'C',
             'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => 'V',
         ],

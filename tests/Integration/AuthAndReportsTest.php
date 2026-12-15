@@ -53,11 +53,15 @@ final class AuthAndReportsTest extends TestCase
 
         // UI-2: the client is told what it may show, once.
         self::assertArrayHasKey('admin', $result['user']['permissions']);
-        // Present, but as a VIEW: 3.2 gives the admin `V` on vitals. UI-2
-        // shows the module; the level is what decides whether the save button
-        // is there.
-        self::assertSame('view', $result['user']['permissions']['vitals']['level']);
+        // Every module arrives at `all`, vitals included: the Branch
+        // Administrator holds full control across the matrix, so there is no
+        // screen it signs in to and cannot finish a job on. The level is still
+        // what decides whether the save button is drawn — this asserts the
+        // value that decides it, not merely that the key is there.
+        self::assertSame('all', $result['user']['permissions']['vitals']['level']);
         self::assertSame('all', $result['user']['permissions']['admin']['level']);
+        self::assertSame('all', $result['user']['permissions']['consultations']['level']);
+        self::assertSame('all', $result['user']['permissions']['lab']['level']);
 
         // FR-11.2: enough to print a receipt header without a second request.
         self::assertSame('Red Sea Specialized Medical Service', $result['settings']['hospital']['name']);
