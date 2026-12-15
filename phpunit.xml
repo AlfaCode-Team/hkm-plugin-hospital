@@ -22,9 +22,16 @@
          class, and PHP's 128M default is reached somewhere past four hundred
          tests. Measured, not guessed: any one of these classes runs in under
          30MB on its own — it is the accumulation across the run, not any one
-         test, and not the size of the compiled manifests. -->
+         test, and not the size of the compiled manifests.
+
+         Raised from 512M, which the suite outgrew exactly as it was always
+         going to: the run peaked at 508.5MB on 1,021 tests, and the next
+         SEVEN tipped it into a fatal at 94% — in `let-migrate`'s resolver,
+         which is simply where the next allocation happened to land and had
+         nothing to do with the tests that were added. Read a fatal here as
+         "the ceiling moved", not as a leak in whatever the stack names. -->
     <php>
-        <ini name="memory_limit" value="512M"/>
+        <ini name="memory_limit" value="1024M"/>
     </php>
 
     <source>

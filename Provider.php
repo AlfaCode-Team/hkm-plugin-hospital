@@ -13,6 +13,7 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Http\HttpPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Worker\WorkerPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\ClockPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
+use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\EncryptionPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\HttpClientPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\SystemClock;
 use Plugins\Hospital\API\Contracts\AccountingServiceContract;
@@ -21,21 +22,29 @@ use Plugins\Hospital\API\Contracts\ApprovalServiceContract;
 use Plugins\Hospital\API\Contracts\AssetServiceContract;
 use Plugins\Hospital\API\Contracts\AuthServiceContract;
 use Plugins\Hospital\API\Contracts\BillingServiceContract;
+use Plugins\Hospital\API\Contracts\BloodBankServiceContract;
 use Plugins\Hospital\API\Contracts\CatalogServiceContract;
-use Plugins\Hospital\API\Contracts\CommsServiceContract;
 use Plugins\Hospital\API\Contracts\ClinicalServiceContract;
+use Plugins\Hospital\API\Contracts\CodingServiceContract;
+use Plugins\Hospital\API\Contracts\CommsServiceContract;
+use Plugins\Hospital\API\Contracts\Dhis2ServiceContract;
 use Plugins\Hospital\API\Contracts\InpatientServiceContract;
 use Plugins\Hospital\API\Contracts\LabServiceContract;
+use Plugins\Hospital\API\Contracts\MaternityServiceContract;
+use Plugins\Hospital\API\Contracts\MobileMoneyServiceContract;
 use Plugins\Hospital\API\Contracts\PackageServiceContract;
+use Plugins\Hospital\API\Contracts\PasswordSetupContract;
 use Plugins\Hospital\API\Contracts\PatientServiceContract;
 use Plugins\Hospital\API\Contracts\PayerServiceContract;
-use Plugins\Hospital\API\Contracts\ProcurementServiceContract;
 use Plugins\Hospital\API\Contracts\PharmacyServiceContract;
+use Plugins\Hospital\API\Contracts\ProcurementServiceContract;
+use Plugins\Hospital\API\Contracts\RadiologyServiceContract;
 use Plugins\Hospital\API\Contracts\ReportServiceContract;
 use Plugins\Hospital\API\Contracts\ScheduleServiceContract;
 use Plugins\Hospital\API\Contracts\ShiftServiceContract;
 use Plugins\Hospital\API\Contracts\StockServiceContract;
 use Plugins\Hospital\API\Contracts\SyncServiceContract;
+use Plugins\Hospital\API\Contracts\TheatreServiceContract;
 use Plugins\Hospital\API\Contracts\VisitServiceContract;
 use Plugins\Hospital\Application\Services\AccountingService;
 use Plugins\Hospital\Application\Services\AdminService;
@@ -43,44 +52,66 @@ use Plugins\Hospital\Application\Services\ApprovalService;
 use Plugins\Hospital\Application\Services\AssetService;
 use Plugins\Hospital\Application\Services\AuthService;
 use Plugins\Hospital\Application\Services\BillingService;
+use Plugins\Hospital\Application\Services\BloodBankService;
 use Plugins\Hospital\Application\Services\CatalogService;
-use Plugins\Hospital\Application\Services\CommsService;
 use Plugins\Hospital\Application\Services\ClinicalService;
+use Plugins\Hospital\Application\Services\CodingService;
+use Plugins\Hospital\Application\Services\CommsService;
+use Plugins\Hospital\Application\Services\Dhis2Service;
 use Plugins\Hospital\Application\Services\InpatientService;
 use Plugins\Hospital\Application\Services\LabService;
+use Plugins\Hospital\Application\Services\MaternityService;
+use Plugins\Hospital\Application\Services\MobileMoneyService;
 use Plugins\Hospital\Application\Services\PackageService;
+use Plugins\Hospital\Application\Services\PasswordSetupService;
 use Plugins\Hospital\Application\Services\PatientService;
 use Plugins\Hospital\Application\Services\PayerService;
-use Plugins\Hospital\Application\Services\ProcurementService;
 use Plugins\Hospital\Application\Services\PharmacyService;
+use Plugins\Hospital\Application\Services\ProcurementService;
+use Plugins\Hospital\Application\Services\RadiologyService;
 use Plugins\Hospital\Application\Services\ReportService;
 use Plugins\Hospital\Application\Services\ScheduleService;
 use Plugins\Hospital\Application\Services\ShiftService;
 use Plugins\Hospital\Application\Services\StockService;
 use Plugins\Hospital\Application\Services\SyncService;
+use Plugins\Hospital\Application\Services\TheatreService;
 use Plugins\Hospital\Application\Services\VisitService;
 use Plugins\Hospital\Application\Support\AuditTrail;
+use Plugins\Hospital\Application\Support\Dhis2Figures;
 use Plugins\Hospital\Application\Support\UnitOfWork;
+use Plugins\Hospital\Infrastructure\Gateways\Dhis2Gateway;
+use Plugins\Hospital\Infrastructure\Gateways\MobileMoneyGateway;
 use Plugins\Hospital\Infrastructure\Http\Controllers;
 use Plugins\Hospital\Infrastructure\Http\Stages\AuthenticateStage;
 use Plugins\Hospital\Infrastructure\Http\Stages\AuthoriseStage;
+use Plugins\Hospital\Infrastructure\Http\Stages\MomoCallbackStage;
 use Plugins\Hospital\Infrastructure\Http\Stages\SyncKeyStage;
 use Plugins\Hospital\Infrastructure\Persistence\AccountingRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ApprovalRepository;
 use Plugins\Hospital\Infrastructure\Persistence\AssetRepository;
 use Plugins\Hospital\Infrastructure\Persistence\AuditRepository;
 use Plugins\Hospital\Infrastructure\Persistence\BillingRepository;
+use Plugins\Hospital\Infrastructure\Persistence\BloodBankRepository;
 use Plugins\Hospital\Infrastructure\Persistence\BranchRepository;
 use Plugins\Hospital\Infrastructure\Persistence\CatalogRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ClinicalRepository;
 use Plugins\Hospital\Infrastructure\Persistence\CommsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\Connection;
+use Plugins\Hospital\Infrastructure\Persistence\Dhis2ConnectionRepository;
+use Plugins\Hospital\Infrastructure\Persistence\Dhis2FigureRepository;
+use Plugins\Hospital\Infrastructure\Persistence\Dhis2Repository;
+use Plugins\Hospital\Infrastructure\Persistence\Dhis2ReturnRepository;
+use Plugins\Hospital\Infrastructure\Persistence\DiagnosisRepository;
+use Plugins\Hospital\Infrastructure\Persistence\Icd10CodeRepository;
 use Plugins\Hospital\Infrastructure\Persistence\InpatientRepository;
+use Plugins\Hospital\Infrastructure\Persistence\MaternityRepository;
+use Plugins\Hospital\Infrastructure\Persistence\MobileMoneyRepository;
 use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
 use Plugins\Hospital\Infrastructure\Persistence\PackageRepository;
 use Plugins\Hospital\Infrastructure\Persistence\PatientRepository;
 use Plugins\Hospital\Infrastructure\Persistence\PayerRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ProcurementRepository;
+use Plugins\Hospital\Infrastructure\Persistence\RadiologyRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ReportRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ScheduleRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SequenceRepository;
@@ -88,6 +119,7 @@ use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ShiftRepository;
 use Plugins\Hospital\Infrastructure\Persistence\StockRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SyncRepository;
+use Plugins\Hospital\Infrastructure\Persistence\TheatreRepository;
 use Plugins\Hospital\Infrastructure\Persistence\UserRepository;
 use Plugins\Hospital\Infrastructure\Persistence\VisitRepository;
 use Plugins\Hospital\Infrastructure\Printing\DocumentBuilder;
@@ -146,6 +178,10 @@ final class Provider implements ModuleContract
     {
         return [
             AuthServiceContract::class,
+            // Published beside AuthServiceContract because it is the other half
+            // of the same story: AuthService verifies a password somebody has,
+            // this one hands out the way to choose a password they do not.
+            PasswordSetupContract::class,
             PatientServiceContract::class,
             VisitServiceContract::class,
             LabServiceContract::class,
@@ -167,6 +203,13 @@ final class Provider implements ModuleContract
             PackageServiceContract::class,
             CommsServiceContract::class,
             AssetServiceContract::class,
+            Dhis2ServiceContract::class,
+            MobileMoneyServiceContract::class,
+            BloodBankServiceContract::class,
+            TheatreServiceContract::class,
+            MaternityServiceContract::class,
+            RadiologyServiceContract::class,
+            CodingServiceContract::class,
         ];
     }
 
@@ -191,6 +234,14 @@ final class Provider implements ModuleContract
         $http->filter('hms.auth', AuthenticateStage::class);
         $http->filter('hms.can', AuthoriseStage::class);
         $http->filter('hms.sync-key', SyncKeyStage::class);
+
+        // The provider's callback. NOT behind `hms.auth` — the caller is MTN or
+        // Airtel and has no session — so the token in the path is the whole of
+        // the credential, checked with hash_equals against the digest of a live
+        // provider. Even past the gate it credits nothing: the callback only
+        // triggers a status query, and the provider's answer to THAT is what
+        // confirms money.
+        $http->filter('hms.momo-callback', MomoCallbackStage::class);
     }
 
     private function registerRepositories(ModuleContainer $container): void
@@ -227,6 +278,17 @@ final class Provider implements ModuleContract
             PackageRepository::class,
             CommsRepository::class,
             AssetRepository::class,
+            Icd10CodeRepository::class,
+            DiagnosisRepository::class,
+            RadiologyRepository::class,
+            MaternityRepository::class,
+            TheatreRepository::class,
+            BloodBankRepository::class,
+            MobileMoneyRepository::class,
+            Dhis2Repository::class,
+            Dhis2ReturnRepository::class,
+            Dhis2ConnectionRepository::class,
+            Dhis2FigureRepository::class,
         ] as $repository) {
             // Internal: a repository is this module's business and nobody
             // else's. Resolving one from another scope throws
@@ -286,6 +348,15 @@ final class Provider implements ModuleContract
             work:               $c->make(UnitOfWork::class),
             // Temporary access, read at the door. See AuthService::grantsFor().
             approvals:          $c->make(ApprovalRepository::class),
+        ));
+
+        // No MailPort here, deliberately. This mints tokens; the project
+        // decides what the mail says and whether it is sent at all — see
+        // PasswordSetupContract, "what the caller still owes".
+        $container->bind(PasswordSetupContract::class, static fn($c): PasswordSetupService => new PasswordSetupService(
+            users: $c->make(UserRepository::class),
+            work:  $c->make(UnitOfWork::class),
+            audit: $c->make(AuditTrail::class),
         ));
 
         $container->bind(PatientServiceContract::class, static fn($c): PatientService => new PatientService(
@@ -552,6 +623,118 @@ final class Provider implements ModuleContract
             audit:       $c->make(AuditTrail::class),
             work:        $c->make(UnitOfWork::class),
         ));
+
+        $container->bind(CodingServiceContract::class, static fn($c): CodingService => new CodingService(
+            codes:               $c->make(Icd10CodeRepository::class),
+            diagnoses:           $c->make(DiagnosisRepository::class),
+            visits:              $c->make(VisitRepository::class),
+            audit:               $c->make(AuditTrail::class),
+            work:                $c->make(UnitOfWork::class),
+        ));
+
+        $container->bind(RadiologyServiceContract::class, static fn($c): RadiologyService => new RadiologyService(
+            radiology:           $c->make(RadiologyRepository::class),
+            catalog:             $c->make(CatalogRepository::class),
+            visits:              $c->make(VisitRepository::class),
+            bills:               $c->make(BillingRepository::class),
+            billing:             $c->make(BillingServiceContract::class),
+            audit:               $c->make(AuditTrail::class),
+            work:                $c->make(UnitOfWork::class),
+        ));
+
+        $container->bind(MaternityServiceContract::class, static fn($c): MaternityService => new MaternityService(
+            maternity:           $c->make(MaternityRepository::class),
+            visits:              $c->make(VisitRepository::class),
+            catalog:             $c->make(CatalogRepository::class),
+            inpatient:           $c->make(InpatientServiceContract::class),
+            patients:            $c->make(PatientServiceContract::class),
+            clinical:            $c->make(ClinicalServiceContract::class),
+            billing:             $c->make(BillingServiceContract::class),
+            audit:               $c->make(AuditTrail::class),
+            work:                $c->make(UnitOfWork::class),
+        ));
+
+        $container->bind(TheatreServiceContract::class, static fn($c): TheatreService => new TheatreService(
+            theatre:             $c->make(TheatreRepository::class),
+            visits:              $c->make(VisitRepository::class),
+            inpatient:           $c->make(InpatientRepository::class),
+            orders:              $c->make(OrderRepository::class),
+            catalog:             $c->make(CatalogRepository::class),
+            users:               $c->make(UserRepository::class),
+            billing:             $c->make(BillingServiceContract::class),
+            audit:               $c->make(AuditTrail::class),
+            work:                $c->make(UnitOfWork::class),
+        ));
+
+        $container->bind(BloodBankServiceContract::class, static fn($c): BloodBankService => new BloodBankService(
+            bloodbank:           $c->make(BloodBankRepository::class),
+            catalog:             $c->make(CatalogRepository::class),
+            visits:              $c->make(VisitRepository::class),
+            billing:             $c->make(BillingServiceContract::class),
+            audit:               $c->make(AuditTrail::class),
+            work:                $c->make(UnitOfWork::class),
+        ));
+
+        // Mobile money. Two dependencies here are unlike every other service
+        // in this file, and both are deliberate.
+        //
+        // THE GATEWAY IS CONSTRUCTED, NOT RESOLVED. It is the vendor-HTTP half
+        // and holds no state worth sharing, so binding it would only add a name
+        // for something with one caller.
+        //
+        // IT TAKES A NULLABLE HttpClientPort, for the reason written out on
+        // requires(): naming `http.client` there would make the whole
+        // application refuse to boot wherever the HttpClient plugin is absent.
+        // A hospital that has not configured mobile money installs no client
+        // and works perfectly; asked to dial out without one, the gateway says
+        // so in a sentence.
+        //
+        // THE ENCRYPTER IS THE KERNEL'S EncryptionPort, which app.php always
+        // binds. The provider's API secret is stored through it and never in
+        // plaintext — the same rule `tenants.db_password_enc` follows — so
+        // this is the one service here that would be WRONG to make optional.
+        $container->bind(MobileMoneyServiceContract::class, static fn($c): MobileMoneyService => new MobileMoneyService(
+            momo:       $c->make(MobileMoneyRepository::class),
+            bills:      $c->make(BillingRepository::class),
+            sequences:  $c->make(SequenceRepository::class),
+            branches:   $c->make(BranchRepository::class),
+            gateway:    new MobileMoneyGateway($c->has(HttpClientPort::class) ? $c->make(HttpClientPort::class) : null),
+            encryption: $c->make(EncryptionPort::class),
+            audit:      $c->make(AuditTrail::class),
+            work:       $c->make(UnitOfWork::class),
+        ));
+
+        // HMIS reporting. It READS four other departments through their
+        // published contracts rather than querying their tables, which is the
+        // whole point: a second query over the same rows is a second definition
+        // of the indicator, and the two disagree the first time either is
+        // corrected. (That is not hypothetical here — the maternity counts this
+        // consumes had a date-boundary defect that dropped the last day of
+        // every period, and it was found precisely because this department was
+        // reading them rather than re-deriving them.)
+        //
+        // THE GATEWAY AND THE ENCRYPTER ARE BOTH OPTIONAL, and for once that is
+        // right rather than lax: generating a return and downloading it as CSV
+        // is what a records officer actually walks into a district office with,
+        // and it must work on a site with no HTTP client and no encryption
+        // adapter at all. Only SAVING A CREDENTIAL and SENDING need them, and
+        // the service refuses both with a sentence before writing anything.
+        $container->bind(Dhis2ServiceContract::class, static fn($c): Dhis2Service => new Dhis2Service(
+            sets:        $c->make(Dhis2Repository::class),
+            returns:     $c->make(Dhis2ReturnRepository::class),
+            connections: $c->make(Dhis2ConnectionRepository::class),
+            figures:     new Dhis2Figures(
+                maternity: $c->make(MaternityServiceContract::class),
+                coding:    $c->make(CodingServiceContract::class),
+                inpatient: $c->make(InpatientServiceContract::class),
+                reports:   $c->make(ReportServiceContract::class),
+                visits:    $c->make(Dhis2FigureRepository::class),
+            ),
+            gateway:     new Dhis2Gateway($c->has(HttpClientPort::class) ? $c->make(HttpClientPort::class) : null),
+            audit:       $c->make(AuditTrail::class),
+            work:        $c->make(UnitOfWork::class),
+            crypto:      $c->has(EncryptionPort::class) ? $c->make(EncryptionPort::class) : null,
+        ));
     }
 
     private function registerControllers(ModuleContainer $container): void
@@ -621,5 +804,26 @@ final class Provider implements ModuleContract
 
         $container->bind(Controllers\AssetController::class, static fn($c): Controllers\AssetController
             => new Controllers\AssetController($c->make(AssetServiceContract::class)));
+
+        $container->bind(Controllers\Dhis2Controller::class, static fn($c): Controllers\Dhis2Controller
+            => new Controllers\Dhis2Controller($c->make(Dhis2ServiceContract::class)));
+
+        $container->bind(Controllers\MobileMoneyController::class, static fn($c): Controllers\MobileMoneyController
+            => new Controllers\MobileMoneyController($c->make(MobileMoneyServiceContract::class)));
+
+        $container->bind(Controllers\BloodBankController::class, static fn($c): Controllers\BloodBankController
+            => new Controllers\BloodBankController($c->make(BloodBankServiceContract::class)));
+
+        $container->bind(Controllers\TheatreController::class, static fn($c): Controllers\TheatreController
+            => new Controllers\TheatreController($c->make(TheatreServiceContract::class)));
+
+        $container->bind(Controllers\MaternityController::class, static fn($c): Controllers\MaternityController
+            => new Controllers\MaternityController($c->make(MaternityServiceContract::class)));
+
+        $container->bind(Controllers\RadiologyController::class, static fn($c): Controllers\RadiologyController
+            => new Controllers\RadiologyController($c->make(RadiologyServiceContract::class)));
+
+        $container->bind(Controllers\CodingController::class, static fn($c): Controllers\CodingController
+            => new Controllers\CodingController($c->make(CodingServiceContract::class)));
     }
 }

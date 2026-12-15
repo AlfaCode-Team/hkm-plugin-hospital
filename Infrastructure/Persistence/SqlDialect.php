@@ -95,6 +95,51 @@ final readonly class SqlDialect
      * MySQL will not accept a placeholder in LIMIT under native prepares, and
      * SQL Server will not accept one in FETCH NEXT.
      */
+    /**
+     * Wrap an identifier so a column named after a reserved word still parses.
+     *
+     * `hms_pos_carts.lines` is why this exists. `LINES` is RESERVED on MySQL
+     * and MariaDB (it belongs to `LOAD DATA ... LINES TERMINATED BY`), so the
+     * generated `INSERT INTO hms_pos_carts (..., lines, ...)` is a 1064 syntax
+     * error there and holding a POS cart fails outright. On SQLite the same
+     * statement parses, which is why it was invisible until the suite was run
+     * against MariaDB.
+     *
+     * NOT the same question as "is this a keyword". `status` is a keyword on
+     * MySQL too and needs no quoting, because it is NON-reserved; `lines`,
+     * `rows` and `range` are reserved and do. Maintaining a list of which is
+     * which, per driver and per version, is a losing game — quoting every
+     * identifier is cheaper and cannot drift.
+     *
+     * THE NAME MUST NOT COME FROM A REQUEST. Callers pass identifiers written
+     * in their own source ({@see HospitalRepository}'s class docblock states
+     * the rule). The guard below is a backstop against a future caller
+     * forgetting, not a sanitiser that makes untrusted input safe: a quoted
+     * identifier containing the closing delimiter would still break out, so the
+     * delimiter is doubled the way each driver specifies.
+     *
+     * @throws RepositoryException on an identifier that could not be a column
+     */
+    public function quoteId(string $name): string
+    {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1) {
+            throw new RepositoryException(
+                sprintf('Refusing to quote [%s] as an identifier.', $name),
+                layer: 'repository.hospital.dialect',
+            );
+        }
+
+        return match ($this->name) {
+            self::MYSQL  => '`' . $name . '`',
+            self::SQLSRV => '[' . $name . ']',
+            // SQLite and PostgreSQL both take the SQL-standard double quote.
+            // On PostgreSQL this also PINS THE CASE: an unquoted identifier is
+            // folded to lower case, and every column in this schema is already
+            // lower case, so quoting changes nothing there.
+            default      => '"' . $name . '"',
+        };
+    }
+
     public function page(int $limit, int $offset = 0): string
     {
         $limit  = max(1, $limit);

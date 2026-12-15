@@ -131,6 +131,74 @@ final readonly class BillingService implements BillingServiceContract
         return $billId;
     }
 
+    public function withdrawCharge(
+        HospitalContext $context,
+        WriteStamp $stamp,
+        string $visitId,
+        string $sourceId,
+        string $reason,
+    ): int {
+        // No assertCan, deliberately — see the contract. The department
+        // cancelling its own work has already been through its own gate, and
+        // a radiographer who may raise a charge must be able to take it back.
+        $branch = $context->branchFilterFor('billing');
+        $bill   = $this->bills->findForVisit($visitId, $branch);
+
+        if ($bill === null) {
+            // Nothing was ever billed for this visit, so there is nothing to
+            // withdraw. Not an error: a department that cancels an order
+            // before anything was charged is the ordinary case.
+            return 0;
+        }
+
+        $billId = (string) $bill['id'];
+
+        if (($bill['status'] ?? 'open') === 'voided') {
+            // The whole bill is already gone and every line with it.
+            return 0;
+        }
+
+        $charged = $this->bills->chargeTotalForSource($billId, $sourceId);
+
+        if ($charged === 0) {
+            return 0;
+        }
+
+        // ── WOULD THIS LEAVE THE PATIENT OVERPAID? ──────────────────────────
+        // Compared against what the bill would come to AFTER the withdrawal,
+        // not against the charge alone. A patient who paid a 100,000 deposit
+        // against a 150,000 bill may have a 20,000 study withdrawn — the
+        // remaining 130,000 still covers what they paid. The same patient may
+        // not have 60,000 withdrawn, because 100,000 paid against a 90,000
+        // bill is a refund owed, and this schema cannot say so: `recalculate()`
+        // clamps the balance to zero and marks it `cleared`, which reads as
+        // settled when 10,000 is owed back.
+        $paid      = (int) ($bill['paid'] ?? 0);
+        $total     = (int) ($bill['total'] ?? 0);
+        $remaining = $total - $charged;
+
+        if ($paid > $remaining) {
+            // Whole shillings, not minor units: 6.1 and the comment at the top
+            // of the money migration — "Every amount is an INTEGER of
+            // shillings". Nothing in this codebase divides a stored amount by
+            // a hundred, and a message that did would misstate the figure by
+            // two orders of magnitude to the one person checking it.
+            throw new \DomainException(sprintf(
+                'That charge has already been paid for. Withdrawing it would leave %s paid against a '
+                . 'bill of %s, which is a refund — void the payment or write the bill off instead, '
+                . 'so the money going back out is recorded.',
+                number_format($paid),
+                number_format($remaining),
+            ));
+        }
+
+        $withdrawn = $this->bills->voidChargesForSource($billId, $sourceId, $reason, $stamp);
+
+        $this->bills->recalculate($billId);
+
+        return $withdrawn;
+    }
+
     public function pay(HospitalContext $context, string $billId, array $input): array
     {
         $context->assertCan('billing', AccessLevel::Create);

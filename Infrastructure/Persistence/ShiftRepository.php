@@ -54,7 +54,7 @@ final class ShiftRepository extends HospitalRepository
 
             $row = $this->db->queryOne(
                 'SELECT * FROM hms_shifts WHERE user_id = :user AND closed_at IS NULL AND ' . $where
-                . ' ORDER BY opened_at DESC' . $this->dialect()->page(1),
+                . ' ORDER BY opened_at DESC, rev DESC, id DESC' . $this->dialect()->page(1),
                 $params + ['user' => $userId],
             );
 
@@ -97,7 +97,7 @@ final class ShiftRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT s.*, u.full_name AS user_name, u.username FROM hms_shifts s'
                 . ' INNER JOIN hms_users u ON u.id = s.user_id'
-                . ' WHERE ' . $where . ' ORDER BY s.opened_at DESC'
+                . ' WHERE ' . $where . ' ORDER BY s.opened_at DESC, s.rev DESC, s.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -237,7 +237,7 @@ final class ShiftRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT e.*, u.full_name AS recorded_by_name FROM hms_expenses e'
                 . ' LEFT JOIN hms_users u ON u.id = e.recorded_by'
-                . ' WHERE ' . $where . ' ORDER BY e.spent_on DESC, e.created_at DESC'
+                . ' WHERE ' . $where . ' ORDER BY e.spent_on DESC, e.created_at DESC, e.rev DESC, e.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -287,7 +287,7 @@ final class ShiftRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT * FROM hms_pos_carts WHERE ' . $where . ' AND held_by = :user AND resumed_at IS NULL'
-                . ' ORDER BY held_at ASC',
+                . ' ORDER BY held_at ASC, rev ASC, id ASC',
                 $params + ['user' => $userId],
             );
 

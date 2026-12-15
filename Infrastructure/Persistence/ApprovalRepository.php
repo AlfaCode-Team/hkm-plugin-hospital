@@ -80,7 +80,7 @@ final class ApprovalRepository extends HospitalRepository
 
             $row = $this->db->queryOne(
                 'SELECT * FROM hms_approval_requests WHERE ' . $where
-                . ' ORDER BY decided_at DESC' . $this->dialect()->page(1),
+                . ' ORDER BY decided_at DESC, rev DESC, id DESC' . $this->dialect()->page(1),
                 $params,
             );
 
@@ -111,7 +111,7 @@ final class ApprovalRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT * FROM hms_approval_requests WHERE ' . $where
-                . ' ORDER BY requested_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY requested_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -210,7 +210,7 @@ final class ApprovalRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT g.*, u.full_name AS staff_name, u.username FROM hms_access_grants g'
                 . ' INNER JOIN hms_users u ON u.id = g.user_id'
-                . ' WHERE ' . $where . ' ORDER BY g.granted_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY g.granted_at DESC, g.rev DESC, g.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 

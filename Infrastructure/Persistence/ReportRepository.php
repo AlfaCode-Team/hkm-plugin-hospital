@@ -357,7 +357,7 @@ final class ReportRepository extends HospitalRepository
                 'SELECT s.*, u.full_name AS user_name FROM hms_shifts s'
                 . ' INNER JOIN hms_users u ON u.id = s.user_id'
                 . ' WHERE ' . $where . ' AND s.business_date >= :from AND s.business_date <= :to'
-                . ' ORDER BY s.business_date DESC, s.opened_at DESC',
+                . ' ORDER BY s.business_date DESC, s.opened_at DESC, s.rev DESC, s.id DESC',
                 $params + ['from' => $from, 'to' => $to],
             );
 

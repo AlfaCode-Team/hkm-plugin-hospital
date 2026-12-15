@@ -105,7 +105,7 @@ final class AuditRepository extends HospitalRepository
             $total  = $this->db->queryOne('SELECT COUNT(*) AS total FROM hms_audit_log WHERE ' . $clause, $params);
 
             $rows = $this->db->query(
-                'SELECT * FROM hms_audit_log WHERE ' . $clause . ' ORDER BY created_at DESC, id DESC'
+                'SELECT * FROM hms_audit_log WHERE ' . $clause . ' ORDER BY created_at DESC, rev DESC, id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -157,7 +157,7 @@ final class AuditRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT * FROM hms_notifications WHERE ' . $where
                 . ' AND read_at IS NULL AND (' . implode(' OR ', $audience) . ')'
-                . ' ORDER BY created_at DESC' . $this->dialect()->page($limit),
+                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit),
                 $params,
             );
 

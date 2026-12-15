@@ -77,7 +77,7 @@ final class ScheduleRepository extends HospitalRepository
                 . ' WHERE ' . $where . ' AND a.staff_id = :staff'
                 . ' AND a.starts_at < :to AND a.ends_at > :from'
                 . " AND a.status IN ('booked', 'confirmed', 'arrived')"
-                . ' ORDER BY a.starts_at ASC',
+                . ' ORDER BY a.starts_at ASC, a.rev ASC, a.id ASC',
                 $params + ['staff' => $staffId, 'from' => $from, 'to' => $to],
             ));
         });
@@ -121,7 +121,7 @@ final class ScheduleRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 $this->appointmentSelect() . ' WHERE ' . $where
-                . ' ORDER BY a.starts_at ASC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY a.starts_at ASC, a.rev ASC, a.id ASC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -183,7 +183,7 @@ final class ScheduleRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT f.*, p.full_name AS patient_name, p.patient_no, p.phone AS patient_phone'
                 . ' FROM hms_followups f INNER JOIN hms_patients p ON p.id = f.patient_id'
-                . ' WHERE ' . $where . ' ORDER BY f.due_on ASC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY f.due_on ASC, f.rev ASC, f.id ASC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -240,7 +240,7 @@ final class ScheduleRepository extends HospitalRepository
                 $this->db->query(
                     'SELECT s.*, u.full_name AS staff_name, u.username FROM hms_staff_schedules s'
                     . ' INNER JOIN hms_users u ON u.id = s.user_id'
-                    . ' WHERE ' . $where . ' ORDER BY s.weekday ASC, s.on_date ASC, s.starts_at ASC',
+                    . ' WHERE ' . $where . ' ORDER BY s.weekday ASC, s.on_date ASC, s.starts_at ASC, s.rev ASC, s.id ASC',
                     $params,
                 ),
                 ['is_active'],
@@ -304,7 +304,7 @@ final class ScheduleRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT l.*, u.full_name AS staff_name, u.username FROM hms_leave_requests l'
                 . ' INNER JOIN hms_users u ON u.id = l.user_id'
-                . ' WHERE ' . $where . ' ORDER BY l.from_date DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY l.from_date DESC, l.rev DESC, l.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 

@@ -165,7 +165,7 @@ final class AccountingRepository extends HospitalRepository
                 'SELECT jl.*, a.name AS account_name, a.account_type FROM hms_journal_lines jl'
                 . ' INNER JOIN hms_accounts a ON a.id = jl.account_id'
                 . ' WHERE jl.journal_entry_id = :e AND jl.is_voided = :live'
-                . ' ORDER BY jl.debit DESC, jl.created_at ASC',
+                . ' ORDER BY jl.debit DESC, jl.created_at ASC, jl.rev ASC, jl.id ASC',
                 ['e' => $entryId, 'live' => 0],
             ),
             [],
@@ -263,6 +263,8 @@ final class AccountingRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertVendorBillItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_vendor_bill_items', 'vendor_bill_id');
+
         $this->guard('add a line to a supplier bill',
             fn() => $this->insertRow($columns, $stamp, 'hms_vendor_bill_items'));
     }
@@ -290,7 +292,7 @@ final class AccountingRepository extends HospitalRepository
         return $this->guard('read a supplier bill\'s lines', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_vendor_bill_items WHERE vendor_bill_id = :b AND is_voided = :live'
-                . ' ORDER BY created_at ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['b' => $billId, 'live' => 0],
             ),
             [],
@@ -329,7 +331,7 @@ final class AccountingRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT b.*, v.name AS vendor_name, v.code AS vendor_code'
                 . ' FROM hms_vendor_bills b INNER JOIN hms_vendors v ON v.id = b.vendor_id'
-                . ' WHERE ' . $where . ' ORDER BY b.due_on ASC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY b.due_on ASC, b.rev ASC, b.id ASC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -405,7 +407,7 @@ final class AccountingRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT t.*, a.name AS account_name, a.code AS account_code'
                 . ' FROM hms_bank_transactions t INNER JOIN hms_accounts a ON a.id = t.account_id'
-                . ' WHERE ' . $where . ' ORDER BY t.txn_date DESC, t.created_at DESC'
+                . ' WHERE ' . $where . ' ORDER BY t.txn_date DESC, t.created_at DESC, t.rev DESC, t.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );

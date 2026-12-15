@@ -126,7 +126,7 @@ final class PatientRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT * FROM hms_patients WHERE ' . $where
-                . ' ORDER BY created_at DESC, id DESC' . $dialect->page($limit, $offset),
+                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $dialect->page($limit, $offset),
                 $params,
             );
 
@@ -185,7 +185,7 @@ final class PatientRepository extends HospitalRepository
                 $this->db->query(
                     'SELECT id, patient_no, full_name, phone, sex, dob, age_years FROM hms_patients'
                     . ' WHERE ' . $where . ' AND (' . implode(' OR ', $clauses) . ')'
-                    . ' ORDER BY created_at DESC' . $dialect->page($limit),
+                    . ' ORDER BY created_at DESC, rev DESC, id DESC' . $dialect->page($limit),
                     $params,
                 ),
                 [],
@@ -283,6 +283,16 @@ final class PatientRepository extends HospitalRepository
                 'hms_preauthorizations'   => 'patient_id',
                 'hms_patient_packages'    => 'patient_id',
                 'hms_sms_messages'        => 'patient_id',
+                // ── The departments added in December 2026 ───────────────
+                // A table that carries `patient_id` and is NOT listed here
+                // keeps pointing at the record that was merged away. The
+                // reads in those departments take the patient from the visit,
+                // so a screen answers correctly either way — which is exactly
+                // what makes the omission invisible until somebody reports on
+                // the stored column instead.
+                'hms_diagnoses'           => 'patient_id',
+                'hms_imaging_orders'      => 'patient_id',
+                'hms_theatre_cases'       => 'patient_id',
             ];
 
             $moved = [];

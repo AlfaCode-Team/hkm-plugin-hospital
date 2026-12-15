@@ -325,11 +325,22 @@ final class SyncRepository extends HospitalRepository
             unset($columns['id']);
 
             if ($existing === null) {
+                $dialect = $this->dialect();
+
+                // Identifiers quoted for the same reason as in
+                // {@see HospitalRepository::insertRow()}: a column named after
+                // a reserved word is a syntax error unquoted on MySQL and
+                // MariaDB. No SYNCED table carries such a name today
+                // (`hms_pos_carts`, which does, stays local) — this keeps it
+                // that way by construction rather than by remembering.
                 $this->db->execute(
                     sprintf(
                         'INSERT INTO %s (%s) VALUES (%s)',
-                        $table,
-                        implode(', ', ['id', ...array_keys($columns)]),
+                        $dialect->quoteId($table),
+                        implode(', ', array_map(
+                            static fn(string $n): string => $dialect->quoteId($n),
+                            ['id', ...array_keys($columns)],
+                        )),
                         implode(', ', array_map(
                             static fn(string $n): string => ':' . $n,
                             ['id', ...array_keys($columns)],
@@ -360,13 +371,19 @@ final class SyncRepository extends HospitalRepository
                 return 'ignored';
             }
 
+            $dialect = $this->dialect();
+
             $assignments = implode(', ', array_map(
-                static fn(string $c): string => sprintf('%s = :%s', $c, $c),
+                static fn(string $c): string => sprintf('%s = :%s', $dialect->quoteId($c), $c),
                 array_keys($columns),
             ));
 
             $this->db->execute(
-                sprintf('UPDATE %s SET %s WHERE id = :where_id', $table, $assignments),
+                sprintf(
+                    'UPDATE %s SET %s WHERE id = :where_id',
+                    $dialect->quoteId($table),
+                    $assignments,
+                ),
                 $columns + ['where_id' => $id],
             );
 

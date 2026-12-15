@@ -9,6 +9,7 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Container\ModuleContainer;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Database\TransactionManager;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\ClockPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
+use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\EncryptionPort;
 use Plugins\Hospital\API\Contracts\AccountingServiceContract;
 use Plugins\Hospital\API\Contracts\AdminServiceContract;
 use Plugins\Hospital\API\Contracts\ApprovalServiceContract;
@@ -102,6 +103,20 @@ final class HospitalHarness
         // `Connection` holder is what makes one request one connection; this
         // binding is what proves it, in every test in the suite.
         $core->bind(DatabasePort::class, static fn(): DatabasePort => $database->newPort());
+
+        // THE ENCRYPTER IS A CORE PORT HERE BECAUSE IT IS ONE IN PRODUCTION.
+        // `app/bootstrap/app.php` binds EncryptionPort unconditionally, and
+        // MobileMoneyService requires it rather than accepting null: the
+        // provider's API secret is stored through it, and an optional
+        // encrypter is a plaintext fallback waiting to be taken.
+        //
+        // The real implementation is `Plugins\Crypto\Infrastructure\AesEncrypter`,
+        // which this plugin cannot depend on from its own test suite, so the
+        // fake stands in. It is NOT encryption and does not pretend to be —
+        // see the note on the class — it is reversible with a visible marker,
+        // which is what makes "the column does not hold the plaintext"
+        // assertable at all.
+        $core->instance(EncryptionPort::class, new FakeEncryption());
 
         // The kernel's own TransactionManager, wired the way OnDemandLoader
         // wires it: from a SEPARATE resolution of the port. The module does
@@ -289,6 +304,22 @@ final class HospitalHarness
     public function rows(string $sql, array $params = []): array
     {
         return $this->database->port->query($sql, $params);
+    }
+
+    /**
+     * Write straight to the database, around every service.
+     *
+     * For setting up a state the services cannot reach from outside — ageing a
+     * row past an expiry a fixed clock will never cross, say. Not for arranging
+     * ordinary fixtures: a test that inserts its own rows stops proving that the
+     * code which normally writes them writes them correctly.
+     *
+     * @param  array<string, mixed> $params
+     * @return int rows affected
+     */
+    public function execute(string $sql, array $params = []): int
+    {
+        return $this->database->port->execute($sql, $params);
     }
 
     public function stop(): void

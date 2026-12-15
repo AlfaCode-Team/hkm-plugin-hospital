@@ -53,18 +53,87 @@ abstract class HospitalRepository
     }
 
     /**
+     * Stamp a document line with its position, so the lines of one bill,
+     * prescription or package read back in the order they were entered.
+     *
+     * WHY THIS IS NEEDED AT ALL. {@see WriteStamp} carries ONE `rev` and ONE
+     * `created_at` for a whole transaction, and `created_at` is formatted to
+     * the second. Every line of a document written in one call is therefore
+     * tied on both, and `id` is a random UUIDv4. Nothing else in the row
+     * records which line came first: SQLite happened to return them in rowid
+     * order, which hid this for the life of the project, while MySQL and
+     * MariaDB return them in clustered-index — that is, UUID — order.
+     *
+     * READS ITS OWN WRITES. The MAX runs on the same connection inside the
+     * caller's open transaction, so numbering a document's lines in a loop
+     * sees the rows the earlier iterations inserted and yields 1, 2, 3.
+     *
+     * NOT RACE-FREE, AND DELIBERATELY NOT LOCKED. Two clerks charging one open
+     * bill can read the same maximum and both write that number. The column
+     * carries no unique index for exactly that reason, and every read that
+     * orders by it keeps `id` as a final tiebreaker, so a collision costs two
+     * lines sharing a position — never a refused clinical write.
+     *
+     * An explicit `line_no` already in $columns is kept, so a caller that
+     * numbers a batch itself pays no per-row query.
+     *
+     * $table and $parentColumn are written in the calling repository's own
+     * source, never taken from a request — the rule stated in the class
+     * docblock above. The parent VALUE is bound.
+     *
+     * @param  array<string, mixed> $columns
+     * @return array<string, mixed>
+     */
+    protected function withLineNo(array $columns, string $table, string $parentColumn): array
+    {
+        if (isset($columns['line_no'])) {
+            return $columns;
+        }
+
+        $parent = (string) ($columns[$parentColumn] ?? '');
+
+        if ($parent === '') {
+            return $columns;
+        }
+
+        $dialect = $this->dialect();
+
+        $row = $this->db->queryOne(
+            sprintf(
+                'SELECT MAX(%s) AS high FROM %s WHERE %s = :parent',
+                $dialect->quoteId('line_no'),
+                $dialect->quoteId($table),
+                $dialect->quoteId($parentColumn),
+            ),
+            ['parent' => $parent],
+        );
+
+        $columns['line_no'] = (int) ($row['high'] ?? 0) + 1;
+
+        return $columns;
+    }
+
+    /**
      * @param array<string, mixed> $columns  including `id`
      */
     protected function insertRow(array $columns, WriteStamp $stamp, ?string $table = null): void
     {
-        $values = $columns + $stamp->insertColumns();
-        $names  = array_keys($values);
+        $values  = $columns + $stamp->insertColumns();
+        $names   = array_keys($values);
+        $dialect = $this->dialect();
 
+        // Identifiers are QUOTED, placeholders are not. `hms_pos_carts.lines`
+        // is the column that forced this: LINES is reserved on MySQL/MariaDB,
+        // so the unquoted form was a 1064 syntax error there while parsing
+        // cleanly on SQLite. See {@see SqlDialect::quoteId()}.
         $this->db->execute(
             sprintf(
                 'INSERT INTO %s (%s) VALUES (%s)',
-                $table ?? $this->table(),
-                implode(', ', $names),
+                $dialect->quoteId($table ?? $this->table()),
+                implode(', ', array_map(
+                    static fn(string $n): string => $dialect->quoteId($n),
+                    $names,
+                )),
                 implode(', ', array_map(static fn(string $n): string => ':' . $n, $names)),
             ),
             $values,
@@ -76,15 +145,20 @@ abstract class HospitalRepository
      */
     protected function updateRow(string $id, array $columns, WriteStamp $stamp, ?string $table = null): void
     {
-        $values = $columns + $stamp->updateColumns();
+        $values  = $columns + $stamp->updateColumns();
+        $dialect = $this->dialect();
 
         $assignments = implode(', ', array_map(
-            static fn(string $c): string => sprintf('%s = :%s', $c, $c),
+            static fn(string $c): string => sprintf('%s = :%s', $dialect->quoteId($c), $c),
             array_keys($values),
         ));
 
         $this->db->execute(
-            sprintf('UPDATE %s SET %s WHERE id = :where_id', $table ?? $this->table(), $assignments),
+            sprintf(
+                'UPDATE %s SET %s WHERE id = :where_id',
+                $dialect->quoteId($table ?? $this->table()),
+                $assignments,
+            ),
             $values + ['where_id' => $id],
         );
     }

@@ -175,7 +175,7 @@ final class PayerRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 $this->memberSelect() . ' WHERE ' . $where . ' AND m.patient_id = :patient'
-                . ' ORDER BY m.status ASC, m.created_at DESC',
+                . ' ORDER BY m.status ASC, m.created_at DESC, m.rev DESC, m.id DESC',
                 $params + ['patient' => $patientId],
             );
 
@@ -324,7 +324,7 @@ final class PayerRepository extends HospitalRepository
                 . ' FROM hms_preauthorizations a'
                 . ' INNER JOIN hms_patients p ON p.id = a.patient_id'
                 . ' INNER JOIN hms_payers y ON y.id = a.payer_id'
-                . ' WHERE ' . $where . ' ORDER BY a.requested_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY a.requested_at DESC, a.rev DESC, a.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -419,7 +419,7 @@ final class PayerRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 $this->claimSelect() . ' WHERE ' . $where
-                . ' ORDER BY c.created_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY c.created_at DESC, c.rev DESC, c.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 

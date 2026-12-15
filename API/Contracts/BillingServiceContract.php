@@ -46,6 +46,48 @@ interface BillingServiceContract
     public function charge(HospitalContext $context, WriteStamp $stamp, string $visitId, array $lines): string;
 
     /**
+     * Take back the charge(s) one thing caused, because the thing is not
+     * happening — an imaging study cancelled, a theatre case taken off the
+     * list, a test the laboratory could not run.
+     *
+     * THE COUNTERPART TO {@see charge()}, AND IT WAS MISSING. Every ordering
+     * department charges at the moment the order is raised, which is correct:
+     * the charge and the order must land in one transaction or they can
+     * disagree. But a charge raised at order time and never withdrawable means
+     * a cancelled order leaves the patient billed for work nobody did, so a
+     * department either refuses to let anybody cancel — which is what the
+     * imaging module had to do before this existed — or it cancels and leaves
+     * a wrong bill. Both are worse than this method.
+     *
+     * Keyed on the SAME `sourceId` that `charge()` is idempotent on, so a
+     * department withdraws what it raised without knowing anything about bills.
+     *
+     * TAKES A STAMP, AND ASSERTS NOTHING, exactly as `charge()` does: it is
+     * called from inside another service's transaction, and that service has
+     * already put the caller through its own `hms.can` gate. Checking `billing`
+     * here as well would mean a radiographer could raise a charge and then not
+     * take it back.
+     *
+     * REFUSES ONCE THE MONEY HAS ARRIVED. Withdrawing a line the patient has
+     * already paid for would leave the bill paid beyond its total, which this
+     * schema records as `cleared` with the overpayment invisible — a refund
+     * owed and nothing saying so. That case is a refund, and a refund is
+     * {@see voidPayment()} or {@see writeOff()}, both of which are an
+     * administrator's with a reason recorded. See the implementation for how
+     * "already paid" is decided.
+     *
+     * @return int how many lines were withdrawn; 0 when nothing was charged,
+     *             which is the ordinary case and not a fault
+     */
+    public function withdrawCharge(
+        HospitalContext $context,
+        WriteStamp $stamp,
+        string $visitId,
+        string $sourceId,
+        string $reason,
+    ): int;
+
+    /**
      * FR-9.2 and FR-9.3: take cash and print a receipt. Also FR-9.6's "clear a
      * bill" — a later payment against a debt is this same call.
      *

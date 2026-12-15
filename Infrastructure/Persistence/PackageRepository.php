@@ -63,6 +63,8 @@ final class PackageRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertPackageItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_package_items', 'package_id');
+
         $this->guard('add an item to a package', fn() => $this->insertRow($columns, $stamp, 'hms_package_items'));
     }
 
@@ -79,7 +81,7 @@ final class PackageRepository extends HospitalRepository
         return $this->guard('read a package\'s items', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_package_items WHERE package_id = :pkg AND is_voided = :live'
-                . ' ORDER BY created_at ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['pkg' => $packageId, 'live' => 0],
             ),
             [],
@@ -132,7 +134,7 @@ final class PackageRepository extends HospitalRepository
                 $this->db->query(
                     'SELECT pp.* FROM hms_patient_packages pp WHERE ' . $where
                     . ' AND pp.patient_id = :patient AND pp.status = :active'
-                    . ' ORDER BY pp.purchased_at ASC',
+                    . ' ORDER BY pp.purchased_at ASC, pp.rev ASC, pp.id ASC',
                     $params + ['patient' => $patientId, 'active' => 'active'],
                 ),
                 [],
@@ -159,7 +161,7 @@ final class PackageRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT pp.*, p.full_name AS patient_name, p.patient_no'
                 . ' FROM hms_patient_packages pp INNER JOIN hms_patients p ON p.id = pp.patient_id'
-                . ' WHERE ' . $where . ' ORDER BY pp.purchased_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY pp.purchased_at DESC, pp.rev DESC, pp.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -181,7 +183,7 @@ final class PackageRepository extends HospitalRepository
         return $this->guard('read package usage', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_patient_package_usage WHERE patient_package_id = :pp AND is_voided = :live'
-                . ' ORDER BY used_at ASC',
+                . ' ORDER BY used_at ASC, rev ASC, id ASC',
                 ['pp' => $patientPackageId, 'live' => 0],
             ),
             [],
@@ -209,7 +211,7 @@ final class PackageRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT * FROM hms_patient_package_usage WHERE patient_package_id IN (' . $names . ')'
-                . ' AND is_voided = :live ORDER BY used_at ASC',
+                . ' AND is_voided = :live ORDER BY used_at ASC, rev ASC, id ASC',
                 $params + ['live' => 0],
             );
 

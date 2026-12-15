@@ -31,18 +31,54 @@ final class PermissionMatrix
      * @var array<string, array<string, string>>
      */
     private const array MATRIX = [
-        //                 owner admin cashier triage nurse doctor lab  pharmacy
-        'patients'      => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'V', 'nurse' => 'V', 'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V'],
-        'visits'        => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'C', 'nurse' => 'C', 'doctor' => 'C', 'lab' => 'C', 'pharmacy' => 'C'],
-        'vitals'        => ['owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => 'A', 'nurse' => 'A', 'doctor' => 'V', 'lab' => '',  'pharmacy' => ''],
-        'consultations' => ['owner' => 'V', 'admin' => 'V', 'cashier' => '',  'triage' => '',  'nurse' => 'V', 'doctor' => 'A', 'lab' => '',  'pharmacy' => 'V'],
-        'lab'           => ['owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => '',  'nurse' => 'V', 'doctor' => 'C', 'lab' => 'A', 'pharmacy' => ''],
-        'procedures'    => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '',  'nurse' => 'A', 'doctor' => 'C', 'lab' => '',  'pharmacy' => ''],
+        // ── The eight roles of SRS 3.1 ──────────────────────────────────────
+        'patients'      => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'V', 'nurse' => 'V',
+            'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
+        ],
+        'visits'        => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'C', 'nurse' => 'C',
+            'doctor' => 'C', 'lab' => 'C', 'pharmacy' => 'C',
+            'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'V', 'records' => 'V',
+        ],
+        'vitals'        => [
+            'owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => 'A', 'nurse' => 'A',
+            'doctor' => 'V', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => 'A', 'theatre' => 'V', 'bloodbank' => '', 'records' => '',
+        ],
+        'consultations' => [
+            'owner' => 'V', 'admin' => 'V', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
+            'doctor' => 'A', 'lab' => '', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'V', 'bloodbank' => '', 'records' => 'V',
+        ],
+        'lab'           => [
+            'owner' => 'V', 'admin' => 'V', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
+            'doctor' => 'C', 'lab' => 'A', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'C', 'records' => '',
+        ],
+        'procedures'    => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'A',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'A', 'bloodbank' => '', 'records' => '',
+        ],
         // The ward. A doctor admits and discharges; a nurse runs the bed board,
         // the rounds and the drug trolley all day, so nursing is 'A' here while
         // remaining 'C' on procedures — the ward IS the nurse's screen.
-        'inpatient'     => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'A', 'doctor' => 'C', 'lab' => '',  'pharmacy' => 'V'],
-        'billing'       => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => 'C'],
+        // A midwife runs the maternity ward on exactly the same terms.
+        'inpatient'     => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'A',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'A', 'theatre' => 'C', 'bloodbank' => 'V', 'records' => 'V',
+        ],
+        // Money. The new departments raise the charge for the work they do —
+        // a scan, a delivery, a theatre list — which is a 'C', the same as the
+        // pharmacy's. Taking payment and reversing one stays with the desk.
+        'billing'       => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => 'C',
+            'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
+        ],
         // Who pays. The cashier runs it day to day — attaching a card at
         // reception is a C, and only an admin may DECIDE a claim or take a
         // bill back off a payer, because both move money between a company
@@ -50,37 +86,173 @@ final class PermissionMatrix
         // The diary. Reception runs it; a doctor books a review from the
         // consulting room, so they create too. Only an admin edits the rota
         // or decides leave — both are management, not clinical, acts.
-        'appointments'  => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => 'V', 'nurse' => 'C', 'doctor' => 'C', 'lab' => '',  'pharmacy' => ''],
-        'payers'        => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
-        'debts'         => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
-        'stock'         => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '',  'nurse' => '',  'doctor' => 'V', 'lab' => '',  'pharmacy' => 'A'],
+        'appointments'  => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => 'V', 'nurse' => 'C',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => '', 'records' => 'V',
+        ],
+        'payers'        => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => 'V',
+        ],
+        'debts'         => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'A', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
+        'stock'         => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
+            'doctor' => 'V', 'lab' => '', 'pharmacy' => 'A',
+            'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
+        ],
         // Buying and the store. The pharmacy runs it — raising orders,
         // booking deliveries in, counting — and only an admin APPROVES:
         // an order is the hospital's money and a stock take posts
         // irreversible adjustments.
-        'procurement'   => ['owner' => 'V', 'admin' => 'A', 'cashier' => '',  'triage' => '',  'nurse' => 'V', 'doctor' => '',  'lab' => 'V', 'pharmacy' => 'C'],
-        'pos'           => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => 'A'],
+        'procurement'   => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'V',
+            'doctor' => '', 'lab' => 'V', 'pharmacy' => 'C',
+            'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => '',
+        ],
+        'pos'           => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => 'A',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
         // The accounts office. Nobody clinical, and the cashier only looks:
         // a till reconciles against cash in a drawer (3.3), and the bank
         // reconciles against somebody else's statement. Different job.
-        'accounting'    => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
-        'expenses'      => ['owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
+        'accounting'    => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
+        'expenses'      => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
         // The asset register. The pharmacy and the lab look after the
         // machines they use, so they can record a service; buying and
-        // retiring equipment is the administrator's.
-        'assets'        => ['owner' => 'V', 'admin' => 'A', 'cashier' => '',  'triage' => '',  'nurse' => 'C', 'doctor' => 'V', 'lab' => 'C', 'pharmacy' => 'C'],
-        'reports'       => ['owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => 'V'],
+        // retiring equipment is the administrator's. An X-ray tube, an
+        // anaesthetic machine and a blood fridge are the same arrangement.
+        'assets'        => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => 'C',
+            'doctor' => 'V', 'lab' => 'C', 'pharmacy' => 'C',
+            'radiographer' => 'C', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'C', 'records' => '',
+        ],
+        'reports'       => [
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
+        ],
         // Asking somebody else first. EVERYBODY may raise a request — the
         // clerk who needs a visit reopened is the one who knows why — and
         // only an administrator decides one. A 'V' here is the right to
         // ask and to see your own; 'A' is the approvals desk.
-        'approvals'     => ['owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'V', 'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V'],
-        'admin'         => ['owner' => 'A', 'admin' => 'A', 'cashier' => '',  'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
+        'approvals'     => [
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'V',
+            'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'V',
+        ],
+        'admin'         => [
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
         // Not a row of the printed matrix. Sync is machine-to-machine (SRS 7)
         // and the branch server authenticates with its own key, not a login;
         // the row exists so the admin's "Sync now" button (SYNC-2) has a
         // permission to sit behind.
-        'sync'          => ['owner' => 'A', 'admin' => 'A', 'cashier' => '',  'triage' => '',  'nurse' => '',  'doctor' => '',  'lab' => '',  'pharmacy' => ''],
+        'sync'          => [
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => '',
+        ],
+
+        // ════════════════════════════════════════════════════════════════════
+        // THE DEPARTMENTS ADDED IN DECEMBER 2026
+        // ════════════════════════════════════════════════════════════════════
+        //
+        // Each row follows the same shape as the eight above: the department
+        // that OWNS the work gets 'A', the clinician who ORDERS it gets 'C',
+        // and everybody who needs to read a result to treat the patient gets
+        // 'V'. The administrator is 'A' everywhere because the administrator
+        // configures the department; the owner is 'V' because an owner reads
+        // the hospital and does not work in it.
+
+        // Imaging. The radiographer runs the room and reports the study; a
+        // doctor ORDERS one and reads it back. A nurse and a midwife read a
+        // report to nurse the patient. Nobody else has any business in it.
+        'radiology'     => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'V',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => 'A', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => '', 'records' => 'V',
+        ],
+
+        // Maternity — the ANC register, labour, delivery and postnatal care.
+        // The midwife owns it outright: in a Ugandan facility the midwife
+        // conducts the delivery and the doctor is called to a complication,
+        // so 'A' is hers and 'C' is the doctor's.
+        'maternity'     => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'C',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => 'V', 'midwife' => 'A', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'V',
+        ],
+
+        // The operating room — the list, the consent, the count, the notes.
+        // Theatre staff run the list and the count; the surgeon writes the
+        // operation note, which is why the doctor is 'C' and not 'V'.
+        'theatre'       => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
+            'doctor' => 'C', 'lab' => '', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'A', 'bloodbank' => 'V', 'records' => 'V',
+        ],
+
+        // The blood bank. The technician owns the fridge, the grouping and
+        // the crossmatch; a doctor REQUESTS units and a nurse records the
+        // transfusion at the bedside, so nursing is 'C' here — a transfusion
+        // reaction is recorded by whoever is standing there.
+        'bloodbank'     => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => '', 'nurse' => 'C',
+            'doctor' => 'C', 'lab' => 'C', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => 'C', 'theatre' => 'C', 'bloodbank' => 'A', 'records' => 'V',
+        ],
+
+        // Clinical coding — ICD-10 on a diagnosis. The records officer owns
+        // the code book and codes the notes; a doctor codes their own
+        // diagnosis as they write it. Everybody clinical may READ a code,
+        // because an uncoded allergy or comorbidity is a safety problem.
+        'coding'        => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'V', 'triage' => 'V', 'nurse' => 'V',
+            'doctor' => 'C', 'lab' => 'V', 'pharmacy' => 'V',
+            'radiographer' => 'V', 'midwife' => 'C', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
+        ],
+
+        // HMIS / DHIS2 reporting. This is a RETURN to the Ministry, not a
+        // clinical act: the records officer compiles it and an administrator
+        // signs it off. Nobody clinical appears in this row at all, because
+        // nothing clinical is decided by it.
+        'dhis2'         => [
+            'owner' => 'A', 'admin' => 'A', 'cashier' => '', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => '',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => 'A',
+        ],
+
+        // Mobile money. Deliberately its OWN row and not folded into
+        // `billing`: the thing that has to be gated separately is the
+        // PROVIDER CONFIGURATION — an API key and a shortcode that can
+        // redirect every collection the hospital takes — and an administrator
+        // is the only person who should touch it. Taking a payment through it
+        // is still gated by `billing`/`pos` in the service, so a cashier's 'C'
+        // here is the right to initiate and reconcile a collection, never to
+        // change where the money lands.
+        'mobilemoney'   => [
+            'owner' => 'V', 'admin' => 'A', 'cashier' => 'C', 'triage' => '', 'nurse' => '',
+            'doctor' => '', 'lab' => '', 'pharmacy' => 'C',
+            'radiographer' => '', 'midwife' => '', 'theatre' => '', 'bloodbank' => '', 'records' => 'V',
+        ],
     ];
 
     /**

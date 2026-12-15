@@ -186,6 +186,8 @@ final class ProcurementRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertPurchaseOrderItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_purchase_order_items', 'purchase_order_id');
+
         $this->guard('add a line to a purchase order',
             fn() => $this->insertRow($columns, $stamp, 'hms_purchase_order_items'));
     }
@@ -222,7 +224,7 @@ final class ProcurementRepository extends HospitalRepository
         return $this->guard('read a purchase order\'s lines', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_purchase_order_items WHERE purchase_order_id = :po AND is_voided = :live'
-                . ' ORDER BY created_at ASC, id ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['po' => $purchaseOrderId, 'live' => 0],
             ),
             [],
@@ -326,7 +328,7 @@ final class ProcurementRepository extends HospitalRepository
                 . ' b.received_by, b.is_quarantined, b.quarantine_reason, b.branch_id, b.rev, b.device_id,'
                 . ' b.is_voided, b.void_reason, b.voided_by, b.voided_at, b.created_at, b.created_by,'
                 . ' b.updated_at, b.updated_by, l.name'
-                . ' ORDER BY b.expires_on ASC',
+                . ' ORDER BY b.expires_on ASC, b.rev ASC, b.id ASC',
                 $params + ['movelive' => 0],
             );
 
@@ -369,7 +371,7 @@ final class ProcurementRepository extends HospitalRepository
                 . "     WHEN sm.movement_type = 'adjust' THEN sm.quantity"
                 . '     WHEN sm.movement_type IS NULL    THEN 0'
                 . '     ELSE ABS(sm.quantity) END), 0) > 0'
-                . ' ORDER BY b.expires_on ASC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY b.expires_on ASC, b.rev ASC, b.id ASC' . $this->dialect()->page($limit, $offset),
                 $params + ['movelive' => 0, 'before' => $before],
             );
 
@@ -415,6 +417,8 @@ final class ProcurementRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertTransferItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_stock_transfer_items', 'stock_transfer_id');
+
         $this->guard('add a line to a transfer',
             fn() => $this->insertRow($columns, $stamp, 'hms_stock_transfer_items'));
     }
@@ -451,7 +455,7 @@ final class ProcurementRepository extends HospitalRepository
         return $this->guard('read a transfer\'s lines', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_stock_transfer_items WHERE stock_transfer_id = :t AND is_voided = :live'
-                . ' ORDER BY created_at ASC, id ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['t' => $transferId, 'live' => 0],
             ),
             [],
@@ -488,7 +492,7 @@ final class ProcurementRepository extends HospitalRepository
                 . ' FROM hms_stock_transfers t'
                 . ' INNER JOIN hms_stock_locations f ON f.id = t.from_location_id'
                 . ' INNER JOIN hms_stock_locations o ON o.id = t.to_location_id'
-                . ' WHERE ' . $where . ' ORDER BY t.requested_at DESC'
+                . ' WHERE ' . $where . ' ORDER BY t.requested_at DESC, t.rev DESC, t.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -574,7 +578,7 @@ final class ProcurementRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT c.*, l.name AS location_name FROM hms_stock_counts c'
                 . ' LEFT JOIN hms_stock_locations l ON l.id = c.location_id'
-                . ' WHERE ' . $where . ' ORDER BY c.started_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY c.started_at DESC, c.rev DESC, c.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 

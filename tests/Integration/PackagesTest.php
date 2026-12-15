@@ -354,4 +354,80 @@ final class PackagesTest extends TestCase
 
         $this->hms->packagesOf()->packages($doctor, []);
     }
+
+    // ── The order the lines were typed in ────────────────────────────────────
+
+    /**
+     * Reads `line_no` out of the table rather than inferring it from the
+     * position of a row in a result, because inferring it is what hid this bug.
+     *
+     * Every other test in this class checks `remaining[0]` and so depends on
+     * the order WITHOUT ever asserting it. On SQLite a tie on `created_at`
+     * resolves by rowid, which equals insert order, so those assertions passed
+     * for a reason that has nothing to do with the code being right — and on
+     * MariaDB, where InnoDB breaks the tie by the UUID primary key, three of
+     * them failed. This one fails on EVERY driver if the numbering stops.
+     */
+    public function test_a_packages_lines_are_numbered_in_the_order_they_were_declared(): void
+    {
+        $lines = $this->hms->rows(
+            'SELECT item_id, quantity, line_no FROM hms_package_items'
+            . ' WHERE package_id = :pkg ORDER BY line_no ASC',
+            ['pkg' => $this->packageId],
+        );
+
+        self::assertCount(2, $lines);
+
+        // 1 and 2, not 0 and 0: a line written by the current code is numbered.
+        self::assertSame(1, (int) $lines[0]['line_no']);
+        self::assertSame(2, (int) $lines[1]['line_no']);
+
+        // And the numbers follow the order setUp() declared the items in —
+        // antenatal visit (4) first, delivery (1) second.
+        self::assertSame($this->ancVisit, (string) $lines[0]['item_id']);
+        self::assertSame(4, (int) $lines[0]['quantity']);
+        self::assertSame($this->delivery, (string) $lines[1]['item_id']);
+        self::assertSame(1, (int) $lines[1]['quantity']);
+    }
+
+    /**
+     * The service read, not the raw table: what the console renders must be in
+     * the declared order too, identified by item rather than by position.
+     */
+    public function test_the_remaining_list_is_returned_in_the_declared_order(): void
+    {
+        $view = $this->hms->packagesOf()->showPatientPackage($this->cashier, $this->sell());
+
+        self::assertSame(
+            [$this->ancVisit, $this->delivery],
+            array_map(static fn(array $line): string => (string) $line['itemId'], $view['remaining']),
+        );
+    }
+
+    /**
+     * A bill's lines are numbered 1..n with no gap and no repeat, so a receipt
+     * reprints in the order the cashier rang the items up.
+     *
+     * The lines here are the ones selling a package puts on the visit's own
+     * bill. This does NOT call BillingServiceContract::charge() directly:
+     * that takes a WriteStamp, which only UnitOfWork::write() hands out, so a
+     * charge is always a side effect of a cashier or clinical action and never
+     * something a test posts on its own.
+     */
+    public function test_a_bills_lines_are_numbered_in_sequence(): void
+    {
+        $this->sell();
+
+        $lines = $this->hms->rows(
+            'SELECT line_no FROM hms_bill_items WHERE is_voided = :live ORDER BY line_no ASC',
+            ['live' => 0],
+        );
+
+        self::assertNotSame([], $lines, 'selling a package put nothing on the bill');
+        self::assertSame(
+            range(1, count($lines)),
+            array_map(static fn(array $line): int => (int) $line['line_no'], $lines),
+            'bill lines should be numbered 1..n with no gap and no repeat',
+        );
+    }
 }

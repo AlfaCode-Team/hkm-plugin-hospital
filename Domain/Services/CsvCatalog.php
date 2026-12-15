@@ -55,7 +55,29 @@ final class CsvCatalog
      */
     public static function parse(CatalogKind $kind, string $csv): array
     {
-        $spec    = self::COLUMNS[$kind->value];
+        $spec = self::COLUMNS[$kind->value];
+
+        return self::read($spec, $csv, 'name', static fn(array $row): array => self::row($kind, $row, $spec));
+    }
+
+    /**
+     * The parser itself, for any table whose rows are a list of columns.
+     *
+     * Header matching, the missing-column report, blank-line skipping, the
+     * line number on every error, and "a name repeated in one file" all live
+     * here, so an importer for another table (the ICD-10 code book, say) gets
+     * the same behaviour without a second copy of it.
+     *
+     * `$shape` turns one row of trimmed text into the row to store, and throws
+     * \DomainException to reject it. `$keyColumn` is the column that must be
+     * unique within the file, compared case-insensitively.
+     *
+     * @param  array{required: list<string>, optional: list<string>} $spec
+     * @param  callable(array<string, string>): array<string, mixed> $shape
+     * @return array{rows: list<array<string, mixed>>, errors: list<array{line: int, message: string}>}
+     */
+    public static function read(array $spec, string $csv, string $keyColumn, callable $shape): array
+    {
         $lines   = self::lines($csv);
         $rows    = [];
         $errors  = [];
@@ -89,7 +111,7 @@ final class CsvCatalog
             }
 
             try {
-                $parsed = self::row($kind, $row, $spec);
+                $parsed = $shape($row);
             } catch (\DomainException $e) {
                 $errors[] = ['line' => $line, 'message' => $e->getMessage()];
                 continue;
@@ -98,12 +120,12 @@ final class CsvCatalog
             // A name repeated inside one file is a mistake in the file. Letting
             // it through would create two catalogue entries a user then has to
             // tell apart on the prescribing screen.
-            $key = strtolower($parsed['name']);
+            $key = strtolower((string) ($parsed[$keyColumn] ?? ''));
 
             if (isset($seen[$key])) {
                 $errors[] = ['line' => $line, 'message' => sprintf(
                     '"%s" also appears on line %d of this file.',
-                    $parsed['name'],
+                    (string) $parsed[$keyColumn],
                     $seen[$key],
                 )];
                 continue;

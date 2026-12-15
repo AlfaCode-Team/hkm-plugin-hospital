@@ -76,7 +76,7 @@ final class BillingRepository extends HospitalRepository
 
             $row = $this->db->queryOne(
                 'SELECT * FROM hms_bills WHERE visit_id = :visit AND ' . $where
-                . ' ORDER BY created_at DESC' . $this->dialect()->page(1),
+                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $this->dialect()->page(1),
                 $params + ['visit' => $visitId],
             );
 
@@ -114,6 +114,8 @@ final class BillingRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_bill_items', 'bill_id');
+
         $this->guard('add a charge', fn() => $this->insertRow($columns, $stamp, 'hms_bill_items'));
     }
 
@@ -132,7 +134,7 @@ final class BillingRepository extends HospitalRepository
         return $this->guard('read a bill\'s charges', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_bill_items WHERE bill_id = :bill AND is_voided = :live'
-                . ' ORDER BY created_at ASC, id ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['bill' => $billId, 'live' => 0],
             ),
             [],
@@ -151,7 +153,7 @@ final class BillingRepository extends HospitalRepository
     {
         return $this->guard('read a bill\'s full history', fn(): array => self::normaliseAll(
             $this->db->query(
-                'SELECT * FROM hms_bill_items WHERE bill_id = :bill ORDER BY created_at ASC, id ASC',
+                'SELECT * FROM hms_bill_items WHERE bill_id = :bill ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['bill' => $billId],
             ),
             [],
@@ -186,6 +188,53 @@ final class BillingRepository extends HospitalRepository
         return $this->guard('remove a charge', fn(): int => $this->voidRow($id, $reason, $stamp, 'hms_bill_items'));
     }
 
+    /**
+     * Withdraw the charge(s) one THING caused — the lab order that was
+     * cancelled, the imaging study never performed, the theatre case taken
+     * off the list.
+     *
+     * Keyed on `source_id` rather than on the bill item's own id because the
+     * caller is the department cancelling its own work and knows what it
+     * cancelled; it does not know, and should not have to look up, which bill
+     * line that became. {@see hasChargeFor()} is the same key read the other
+     * way round, and the pair is what makes "charge once, withdraw once"
+     * expressible at all.
+     *
+     * Returns the number of lines withdrawn, which is 0 when the charge was
+     * never raised — not an error. A department that cancels an order it
+     * never charged for is the ordinary case, not a fault.
+     */
+    public function voidChargesForSource(string $billId, string $sourceId, string $reason, WriteStamp $stamp): int
+    {
+        return $this->guard('withdraw a charge', fn(): int => $this->voidWhere(
+            'bill_id = :bill AND source_id = :source',
+            ['bill' => $billId, 'source' => $sourceId],
+            $reason,
+            $stamp,
+            'hms_bill_items',
+        ));
+    }
+
+    /**
+     * What one source's live charges come to, in minor units.
+     *
+     * Read before withdrawing, so the service can refuse to withdraw a charge
+     * the patient has already paid — see
+     * {@see \Plugins\Hospital\Application\Services\BillingService::withdrawCharge()}.
+     */
+    public function chargeTotalForSource(string $billId, string $sourceId): int
+    {
+        return $this->guard('total a source\'s charges', function () use ($billId, $sourceId): int {
+            $row = $this->db->queryOne(
+                'SELECT COALESCE(SUM(line_total), 0) AS total FROM hms_bill_items'
+                . ' WHERE bill_id = :bill AND source_id = :source AND is_voided = :live',
+                ['bill' => $billId, 'source' => $sourceId, 'live' => 0],
+            );
+
+            return (int) ($row['total'] ?? 0);
+        });
+    }
+
     public function voidItemsOf(string $billId, string $reason, WriteStamp $stamp): int
     {
         return $this->guard('void a bill\'s charges', fn(): int => $this->voidWhere(
@@ -210,7 +259,7 @@ final class BillingRepository extends HospitalRepository
     {
         return $this->guard('read a bill\'s payments', fn(): array => self::normaliseAll(
             $this->db->query(
-                'SELECT * FROM hms_payments WHERE bill_id = :bill AND is_voided = :live ORDER BY paid_at ASC',
+                'SELECT * FROM hms_payments WHERE bill_id = :bill AND is_voided = :live ORDER BY paid_at ASC, rev ASC, id ASC',
                 ['bill' => $billId, 'live' => 0],
             ),
             [],
@@ -313,7 +362,7 @@ final class BillingRepository extends HospitalRepository
                 'SELECT b.*, p.patient_no, p.phone, v.visit_no FROM hms_bills b'
                 . ' LEFT JOIN hms_patients p ON p.id = b.patient_id'
                 . ' LEFT JOIN hms_visits v ON v.id = b.visit_id'
-                . ' WHERE ' . $where . ' ORDER BY b.created_at ASC'
+                . ' WHERE ' . $where . ' ORDER BY b.created_at ASC, b.rev ASC, b.id ASC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -377,7 +426,7 @@ final class BillingRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT b.*, v.visit_no FROM hms_bills b'
                 . ' LEFT JOIN hms_visits v ON v.id = b.visit_id'
-                . ' WHERE ' . $where . ' ORDER BY b.created_at DESC, b.id DESC'
+                . ' WHERE ' . $where . ' ORDER BY b.created_at DESC, b.rev DESC, b.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );

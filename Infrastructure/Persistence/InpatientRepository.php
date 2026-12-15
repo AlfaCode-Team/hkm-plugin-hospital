@@ -341,7 +341,7 @@ final class InpatientRepository extends HospitalRepository
                 . ' LEFT JOIN hms_wards w ON w.id = a.ward_id'
                 . ' LEFT JOIN hms_beds b ON b.id = a.bed_id'
                 . ' WHERE ' . $where
-                . ' ORDER BY a.admitted_at DESC, a.id DESC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY a.admitted_at DESC, a.rev DESC, a.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -396,7 +396,7 @@ final class InpatientRepository extends HospitalRepository
         return $this->guard('read the bed history', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_bed_assignments WHERE admission_id = :admission'
-                . ' AND is_voided = :live ORDER BY from_at ASC, id ASC',
+                . ' AND is_voided = :live ORDER BY from_at ASC, rev ASC, id ASC',
                 ['admission' => $admissionId, 'live' => 0],
             ),
             [],
@@ -424,7 +424,7 @@ final class InpatientRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT * FROM hms_bed_assignments WHERE admission_id IN (' . $names . ')'
-                . ' AND is_voided = :live ORDER BY from_at ASC, id ASC',
+                . ' AND is_voided = :live ORDER BY from_at ASC, rev ASC, id ASC',
                 $params + ['live' => 0],
             );
 
@@ -452,7 +452,7 @@ final class InpatientRepository extends HospitalRepository
         return $this->guard('read the nursing rounds', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_nursing_rounds WHERE admission_id = :admission AND is_voided = :live'
-                . ' ORDER BY rounded_at DESC, id DESC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY rounded_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit, $offset),
                 ['admission' => $admissionId, 'live' => 0],
             ),
             ['is_handover'],
@@ -485,7 +485,7 @@ final class InpatientRepository extends HospitalRepository
                 . '   SELECT r2.id FROM hms_nursing_rounds r2'
                 . '   WHERE r2.admission_id = a.id AND r2.is_voided = :roundlive'
                 . '     AND r2.rounded_at >= :since'
-                . '   ORDER BY r2.rounded_at DESC, r2.id DESC' . $this->dialect()->page(1)
+                . '   ORDER BY r2.rounded_at DESC, r2.rev DESC, r2.id DESC' . $this->dialect()->page(1)
                 . ' )'
                 . ' WHERE ' . $where . ' AND a.status = :admitted'
                 . ' ORDER BY w.name ASC, b.bed_no ASC',
@@ -565,7 +565,7 @@ final class InpatientRepository extends HospitalRepository
                 . ' LEFT JOIN hms_wards w ON w.id = a.ward_id'
                 . ' LEFT JOIN hms_beds b ON b.id = a.bed_id'
                 . ' WHERE ' . $where
-                . ' ORDER BY m.due_at ASC, m.id ASC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY m.due_at ASC, m.rev ASC, m.id ASC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 

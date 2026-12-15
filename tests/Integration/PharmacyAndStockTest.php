@@ -153,7 +153,7 @@ final class PharmacyAndStockTest extends TestCase
         // 6.1: voided, not deleted. The row and its movements are all still
         // there, which is what an auditor reads and what syncs (SYNC-8).
         $movements = $this->hms->rows(
-            'SELECT movement_type FROM hms_stock_movements WHERE medicine_id = :m ORDER BY created_at',
+            'SELECT movement_type FROM hms_stock_movements WHERE medicine_id = :m ORDER BY created_at, rev, id',
             ['m' => $this->paracetamol],
         );
 

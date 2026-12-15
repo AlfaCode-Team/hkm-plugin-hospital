@@ -121,7 +121,7 @@ final class AssetRepository extends HospitalRepository
                 'SELECT s.*, u.full_name AS performed_by_name FROM hms_asset_services s'
                 . ' LEFT JOIN hms_users u ON u.id = s.performed_by'
                 . ' WHERE s.asset_id = :a AND s.is_voided = :live'
-                . ' ORDER BY s.performed_on DESC' . $this->dialect()->page($limit, $offset),
+                . ' ORDER BY s.performed_on DESC, s.rev DESC, s.id DESC' . $this->dialect()->page($limit, $offset),
                 ['a' => $assetId, 'live' => 0],
             ),
             [],

@@ -83,7 +83,7 @@ final class VisitRepository extends HospitalRepository
                 . ' FROM hms_visits v'
                 . ' INNER JOIN hms_patients p ON p.id = v.patient_id'
                 . ' WHERE ' . $where . ' AND v.status = :status'
-                . ' ORDER BY v.created_at ASC, v.id ASC' . $this->dialect()->page($limit),
+                . ' ORDER BY v.created_at ASC, v.rev ASC, v.id ASC' . $this->dialect()->page($limit),
                 $params + ['status' => $status->value],
             );
 
@@ -154,7 +154,7 @@ final class VisitRepository extends HospitalRepository
                 'SELECT v.*, p.patient_no, p.full_name AS patient_name, p.sex, p.age_years'
                 . ' FROM hms_visits v'
                 . ' INNER JOIN hms_patients p ON p.id = v.patient_id'
-                . ' WHERE ' . $where . ' ORDER BY v.created_at DESC, v.id DESC'
+                . ' WHERE ' . $where . ' ORDER BY v.created_at DESC, v.rev DESC, v.id DESC'
                 . $dialect->page($limit, $offset),
                 $params,
             );
@@ -218,7 +218,7 @@ final class VisitRepository extends HospitalRepository
             return self::normaliseAll(
                 $this->db->query(
                     'SELECT * FROM hms_visit_status_log WHERE visit_id = :visit AND is_voided = :live'
-                    . ' ORDER BY changed_at ASC, id ASC',
+                    . ' ORDER BY changed_at ASC, rev ASC, id ASC',
                     ['visit' => $visitId, 'live' => 0],
                 ),
                 ['is_manual'],
@@ -249,7 +249,7 @@ final class VisitRepository extends HospitalRepository
             return self::normaliseAll(
                 $this->db->query(
                     'SELECT * FROM hms_vitals WHERE visit_id = :visit AND is_voided = :live'
-                    . ' ORDER BY recorded_at DESC, id DESC',
+                    . ' ORDER BY recorded_at DESC, rev DESC, id DESC',
                     ['visit' => $visitId, 'live' => 0],
                 ),
                 [],
@@ -266,7 +266,7 @@ final class VisitRepository extends HospitalRepository
         return $this->guard('read the consultation', function () use ($visitId): ?array {
             $row = $this->db->queryOne(
                 'SELECT * FROM hms_consultations WHERE visit_id = :visit AND is_voided = :live'
-                . ' ORDER BY started_at DESC, id DESC' . $this->dialect()->page(1),
+                . ' ORDER BY started_at DESC, rev DESC, id DESC' . $this->dialect()->page(1),
                 ['visit' => $visitId, 'live' => 0],
             );
 
@@ -280,7 +280,7 @@ final class VisitRepository extends HospitalRepository
         return $this->guard('read consultations', function () use ($visitId): array {
             return self::normaliseAll($this->db->query(
                 'SELECT * FROM hms_consultations WHERE visit_id = :visit AND is_voided = :live'
-                . ' ORDER BY started_at ASC',
+                . ' ORDER BY started_at ASC, rev ASC, id ASC',
                 ['visit' => $visitId, 'live' => 0],
             ));
         });
@@ -310,7 +310,7 @@ final class VisitRepository extends HospitalRepository
 
             return self::normaliseAll($this->db->query(
                 'SELECT * FROM hms_visits WHERE ' . $where . ' AND patient_id = :patient'
-                . ' ORDER BY created_at DESC' . $this->dialect()->page($limit),
+                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit),
                 $params + ['patient' => $patientId],
             ));
         });

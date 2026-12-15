@@ -81,8 +81,16 @@ final readonly class AdminService implements AdminServiceContract
 
         $roles    = $this->rolesFrom($context, $input);
         $branchId = $this->resolveBranch($context, $input);
+        $email    = $this->emailFrom($input);
 
-        $userId = $this->work->write($context, 'Creating a user', function (WriteStamp $stamp) use ($username, $password, $input, $roles, $branchId): string {
+        // Checked BEFORE the insert so the refusal names the field. Left to
+        // the unique index, a taken address surfaces as a driver error that
+        // says "uq_hms_user_email" to a receptionist.
+        if ($email !== null && $this->users->findByEmail($email) !== null) {
+            throw Input::refuse('email', 'Another account already uses that address.');
+        }
+
+        $userId = $this->work->write($context, 'Creating a user', function (WriteStamp $stamp) use ($username, $password, $input, $roles, $branchId, $email): string {
             $id = Uuid::v4()->value;
 
             // The stamp carries the ACTING admin's branch. A user created for
@@ -96,6 +104,10 @@ final readonly class AdminService implements AdminServiceContract
                 'password_hash'        => password_hash($password, PASSWORD_DEFAULT),
                 'full_name'            => Input::string($input, 'full_name', 160),
                 'phone'                => Input::optionalString($input, 'phone', 40),
+                // Nullable on purpose. A hospital that sends no mail has no
+                // reason to collect addresses, and the handover-password flow
+                // below works exactly as it always has without one.
+                'email'                => $email,
                 'is_active'            => 1,
                 'failed_attempts'      => 0,
                 'locked_until'         => null,
@@ -124,6 +136,37 @@ final readonly class AdminService implements AdminServiceContract
         return $this->userWithRoles($userId);
     }
 
+    /**
+     * A usable address, or null when none was given.
+     *
+     * Lower-cased, because the lookup is a plain equality on an indexed
+     * column: stored as typed, an address entered `Owner@Clinic.test` on
+     * Tuesday and `owner@clinic.test` on Friday would be two accounts on
+     * MySQL's default collation and one on another — and a reset request
+     * would find neither reliably.
+     *
+     * 190 characters because that is the column, which is itself the largest
+     * width a utf8mb4 unique index takes on MySQL's older default row format.
+     *
+     * @param array<string, mixed> $input
+     */
+    private function emailFrom(array $input): ?string
+    {
+        $email = Input::optionalString($input, 'email', 190);
+
+        if ($email === null) {
+            return null;
+        }
+
+        $email = strtolower($email);
+
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw Input::refuse('email', 'That does not look like an email address.');
+        }
+
+        return $email;
+    }
+
     public function updateUser(HospitalContext $context, string $id, array $changes): array
     {
         $context->assertCan('admin', AccessLevel::All);
@@ -138,6 +181,26 @@ final readonly class AdminService implements AdminServiceContract
                     ? Input::string($changes, $field, $max)
                     : Input::optionalString($changes, $field, $max);
             }
+        }
+
+        if (\array_key_exists('email', $changes)) {
+            $email = $this->emailFrom($changes);
+
+            // An address moving between accounts is ordinary — somebody
+            // leaves, their replacement inherits the clinic mailbox — so the
+            // check has to allow the row that already holds it to keep it.
+            if ($email !== null) {
+                $holder = $this->users->findByEmail($email);
+
+                if ($holder !== null && (string) $holder['id'] !== (string) $user['id']) {
+                    throw Input::refuse('email', 'Another account already uses that address.');
+                }
+            }
+
+            // An explicit null CLEARS it, which is the only way to take an
+            // address off an account — and taking it off is what stops a
+            // mailbox somebody no longer controls being able to reset it.
+            $columns['email'] = $email;
         }
 
         $deactivating = false;

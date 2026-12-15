@@ -9,6 +9,7 @@
     ],
     "exposes": [
         "Plugins\\Hospital\\API\\Contracts\\AuthServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\PasswordSetupContract",
         "Plugins\\Hospital\\API\\Contracts\\PatientServiceContract",
         "Plugins\\Hospital\\API\\Contracts\\VisitServiceContract",
         "Plugins\\Hospital\\API\\Contracts\\LabServiceContract",
@@ -29,7 +30,14 @@
         "Plugins\\Hospital\\API\\Contracts\\ClinicalServiceContract",
         "Plugins\\Hospital\\API\\Contracts\\PackageServiceContract",
         "Plugins\\Hospital\\API\\Contracts\\CommsServiceContract",
-        "Plugins\\Hospital\\API\\Contracts\\AssetServiceContract"
+        "Plugins\\Hospital\\API\\Contracts\\AssetServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\CodingServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\RadiologyServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\MaternityServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\TheatreServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\BloodBankServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\MobileMoneyServiceContract",
+        "Plugins\\Hospital\\API\\Contracts\\Dhis2ServiceContract"
     ],
     "routePrefix": "/api/hms",
     "routes": [
@@ -2232,6 +2240,1621 @@
                     "filters": [
                         "hms.can:payers,view"
                     ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/coding/icd10",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@codeBook",
+                    "name": "hms.coding.icd10.index",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/coding/icd10/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@showCode",
+                    "name": "hms.coding.icd10.show",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/coding/icd10",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@createCode",
+                    "name": "hms.coding.icd10.store",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/coding/icd10/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@updateCode",
+                    "name": "hms.coding.icd10.update",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/coding/icd10/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@deactivateCode",
+                    "name": "hms.coding.icd10.deactivate",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/coding/icd10/{id:uuid}/activate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@activateCode",
+                    "name": "hms.coding.icd10.activate",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/coding/icd10/import",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@importCodes",
+                    "name": "hms.coding.icd10.import",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/visits/{id:uuid}/diagnoses",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@visitDiagnoses",
+                    "name": "hms.coding.visit.diagnoses",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/visits/{id:uuid}/diagnoses",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@addDiagnosis",
+                    "name": "hms.coding.visit.add",
+                    "filters": [
+                        "hms.can:coding,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/coding/diagnoses",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@diagnoses",
+                    "name": "hms.coding.diagnoses.index",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/coding/diagnoses/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@showDiagnosis",
+                    "name": "hms.coding.diagnoses.show",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/coding/diagnoses/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@amendDiagnosis",
+                    "name": "hms.coding.diagnoses.amend",
+                    "filters": [
+                        "hms.can:coding,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/coding/diagnoses/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@voidDiagnosis",
+                    "name": "hms.coding.diagnoses.void",
+                    "filters": [
+                        "hms.can:coding,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/coding/morbidity",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\CodingController@morbidity",
+                    "name": "hms.coding.morbidity",
+                    "filters": [
+                        "hms.can:coding,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/imaging/modalities",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@modalities",
+                    "name": "hms.radiology.modalities.index",
+                    "filters": [
+                        "hms.can:radiology,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/imaging/modalities/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@showModality",
+                    "name": "hms.radiology.modalities.show",
+                    "filters": [
+                        "hms.can:radiology,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/modalities",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@storeModality",
+                    "name": "hms.radiology.modalities.store",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/imaging/modalities/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@updateModality",
+                    "name": "hms.radiology.modalities.update",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/modalities/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@deactivateModality",
+                    "name": "hms.radiology.modalities.deactivate",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/modalities/{id:uuid}/activate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@activateModality",
+                    "name": "hms.radiology.modalities.activate",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/imaging/worklist",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@worklist",
+                    "name": "hms.radiology.worklist",
+                    "filters": [
+                        "hms.can:radiology,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/imaging/orders",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@orders",
+                    "name": "hms.radiology.orders.index",
+                    "filters": [
+                        "hms.can:radiology,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/imaging/orders/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@showOrder",
+                    "name": "hms.radiology.orders.show",
+                    "filters": [
+                        "hms.can:radiology,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/visits/{id:uuid}/imaging-orders",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@raise",
+                    "name": "hms.radiology.orders.raise",
+                    "filters": [
+                        "hms.can:radiology,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/reschedule",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@reschedule",
+                    "name": "hms.radiology.orders.reschedule",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/cancel",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@cancel",
+                    "name": "hms.radiology.orders.cancel",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@voidOrder",
+                    "name": "hms.radiology.orders.void",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/perform",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@perform",
+                    "name": "hms.radiology.orders.perform",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/report",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@report",
+                    "name": "hms.radiology.report.store",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/imaging/orders/{id:uuid}/report/amend",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\RadiologyController@amendReport",
+                    "name": "hms.radiology.report.amend",
+                    "filters": [
+                        "hms.can:radiology,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/pregnancies",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@pregnancies",
+                    "name": "hms.maternity.pregnancies",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@openPregnancy",
+                    "name": "hms.maternity.pregnancies.open",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/pregnancies/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@pregnancy",
+                    "name": "hms.maternity.pregnancy",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/maternity/pregnancies/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@updatePregnancy",
+                    "name": "hms.maternity.pregnancies.update",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies/{id:uuid}/due-date",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@reviseDueDate",
+                    "name": "hms.maternity.pregnancies.due-date",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies/{id:uuid}/close",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@closePregnancy",
+                    "name": "hms.maternity.pregnancies.close",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@voidPregnancy",
+                    "name": "hms.maternity.pregnancies.void",
+                    "filters": [
+                        "hms.can:maternity,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/anc",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@ancContacts",
+                    "name": "hms.maternity.anc",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies/{id:uuid}/anc",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@recordAncContact",
+                    "name": "hms.maternity.anc.record",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/anc/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@ancContact",
+                    "name": "hms.maternity.anc.show",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/maternity/anc/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@updateAncContact",
+                    "name": "hms.maternity.anc.update",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/anc/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@voidAncContact",
+                    "name": "hms.maternity.anc.void",
+                    "filters": [
+                        "hms.can:maternity,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/deliveries",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@deliveries",
+                    "name": "hms.maternity.deliveries",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/pregnancies/{id:uuid}/deliveries",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@recordDelivery",
+                    "name": "hms.maternity.deliveries.record",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/deliveries/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@delivery",
+                    "name": "hms.maternity.delivery",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/maternity/deliveries/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@updateDelivery",
+                    "name": "hms.maternity.deliveries.update",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/deliveries/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@voidDelivery",
+                    "name": "hms.maternity.deliveries.void",
+                    "filters": [
+                        "hms.can:maternity,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/deliveries/{id:uuid}/births",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@registerBirth",
+                    "name": "hms.maternity.births.register",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/maternity/births/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@updateBirth",
+                    "name": "hms.maternity.births.update",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/births/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@voidBirth",
+                    "name": "hms.maternity.births.void",
+                    "filters": [
+                        "hms.can:maternity,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/postnatal",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@postnatalVisits",
+                    "name": "hms.maternity.postnatal",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/postnatal/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@postnatalVisit",
+                    "name": "hms.maternity.postnatal.show",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/deliveries/{id:uuid}/postnatal",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@recordPostnatal",
+                    "name": "hms.maternity.postnatal.record",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/maternity/postnatal/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@updatePostnatal",
+                    "name": "hms.maternity.postnatal.update",
+                    "filters": [
+                        "hms.can:maternity,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/maternity/postnatal/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@voidPostnatal",
+                    "name": "hms.maternity.postnatal.void",
+                    "filters": [
+                        "hms.can:maternity,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/maternity/indicators",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MaternityController@indicators",
+                    "name": "hms.maternity.indicators",
+                    "filters": [
+                        "hms.can:maternity,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/theatres",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@theatres",
+                    "name": "hms.theatre.theatres.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/theatres",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@storeTheatre",
+                    "name": "hms.theatre.theatres.store",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/theatres/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showTheatre",
+                    "name": "hms.theatre.theatres.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/theatres/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@updateTheatre",
+                    "name": "hms.theatre.theatres.update",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/theatres/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@deactivateTheatre",
+                    "name": "hms.theatre.theatres.deactivate",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/theatres/{id:uuid}/activate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@activateTheatre",
+                    "name": "hms.theatre.theatres.activate",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@cases",
+                    "name": "hms.theatre.cases.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@book",
+                    "name": "hms.theatre.cases.book",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showCase",
+                    "name": "hms.theatre.cases.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/cases/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@updateCase",
+                    "name": "hms.theatre.cases.update",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/reschedule",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@reschedule",
+                    "name": "hms.theatre.cases.reschedule",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/postpone",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@postpone",
+                    "name": "hms.theatre.cases.postpone",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/cancel",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@cancelCase",
+                    "name": "hms.theatre.cases.cancel",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/status",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@advance",
+                    "name": "hms.theatre.cases.advance",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@voidCase",
+                    "name": "hms.theatre.cases.void",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}/consents",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@consents",
+                    "name": "hms.theatre.consents.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/consents",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@recordConsent",
+                    "name": "hms.theatre.consents.record",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/consents/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showConsent",
+                    "name": "hms.theatre.consents.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/consents/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@updateConsent",
+                    "name": "hms.theatre.consents.update",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/consents/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@voidConsent",
+                    "name": "hms.theatre.consents.void",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}/checklists",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@checklists",
+                    "name": "hms.theatre.checklists.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/checklists",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@recordChecklistItem",
+                    "name": "hms.theatre.checklists.record",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/checklists/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showChecklistItem",
+                    "name": "hms.theatre.checklists.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/checklists/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@updateChecklistItem",
+                    "name": "hms.theatre.checklists.update",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/checklists/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@voidChecklistItem",
+                    "name": "hms.theatre.checklists.void",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}/counts",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@counts",
+                    "name": "hms.theatre.counts.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}/counts/unreconciled",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@unreconciledCounts",
+                    "name": "hms.theatre.counts.unreconciled",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/counts",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@recordCount",
+                    "name": "hms.theatre.counts.record",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/counts/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showCount",
+                    "name": "hms.theatre.counts.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/counts/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@updateCount",
+                    "name": "hms.theatre.counts.update",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/counts/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@voidCount",
+                    "name": "hms.theatre.counts.void",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/cases/{id:uuid}/operation-note",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@operationNoteOf",
+                    "name": "hms.theatre.notes.for_case",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/cases/{id:uuid}/operation-note",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@recordOperationNote",
+                    "name": "hms.theatre.notes.record",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/operation-notes",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@operationNotes",
+                    "name": "hms.theatre.notes.index",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/theatre/operation-notes/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@showOperationNote",
+                    "name": "hms.theatre.notes.show",
+                    "filters": [
+                        "hms.can:theatre,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/theatre/operation-notes/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@amendOperationNote",
+                    "name": "hms.theatre.notes.amend",
+                    "filters": [
+                        "hms.can:theatre,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/theatre/operation-notes/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\TheatreController@voidOperationNote",
+                    "name": "hms.theatre.notes.void",
+                    "filters": [
+                        "hms.can:theatre,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/donors",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@donors",
+                    "name": "hms.bloodbank.donors.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donors",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@storeDonor",
+                    "name": "hms.bloodbank.donors.create",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/donors/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showDonor",
+                    "name": "hms.bloodbank.donors.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/donors/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@updateDonor",
+                    "name": "hms.bloodbank.donors.update",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donors/{id:uuid}/defer",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@deferDonor",
+                    "name": "hms.bloodbank.donors.defer",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donors/{id:uuid}/reinstate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@reinstateDonor",
+                    "name": "hms.bloodbank.donors.reinstate",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donors/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@deactivateDonor",
+                    "name": "hms.bloodbank.donors.deactivate",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/donations",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@donations",
+                    "name": "hms.bloodbank.donations.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donations",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@collect",
+                    "name": "hms.bloodbank.donations.collect",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/donations/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showDonation",
+                    "name": "hms.bloodbank.donations.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/donations/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@updateDonation",
+                    "name": "hms.bloodbank.donations.update",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donations/{id:uuid}/screen",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@screen",
+                    "name": "hms.bloodbank.donations.screen",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donations/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@voidDonation",
+                    "name": "hms.bloodbank.donations.void",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/donations/{id:uuid}/units",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@receiveUnits",
+                    "name": "hms.bloodbank.units.receive",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/units",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@units",
+                    "name": "hms.bloodbank.units.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/units/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showUnit",
+                    "name": "hms.bloodbank.units.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/{id:uuid}/move",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@moveUnit",
+                    "name": "hms.bloodbank.units.move",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/{id:uuid}/quarantine",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@quarantineUnit",
+                    "name": "hms.bloodbank.units.quarantine",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/{id:uuid}/release",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@releaseUnit",
+                    "name": "hms.bloodbank.units.release",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/{id:uuid}/discard",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@discardUnit",
+                    "name": "hms.bloodbank.units.discard",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@voidUnit",
+                    "name": "hms.bloodbank.units.void",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/units/sweep-expired",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@sweepExpired",
+                    "name": "hms.bloodbank.units.sweep",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/fridge",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@fridge",
+                    "name": "hms.bloodbank.fridge",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/requests",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@requests",
+                    "name": "hms.bloodbank.requests.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/requests/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showRequest",
+                    "name": "hms.bloodbank.requests.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/visits/{id:uuid}/blood-requests",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@raise",
+                    "name": "hms.bloodbank.requests.raise",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/requests/{id:uuid}/cancel",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@cancelRequest",
+                    "name": "hms.bloodbank.requests.cancel",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/requests/{id:uuid}/crossmatches",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@recordCrossmatch",
+                    "name": "hms.bloodbank.crossmatches.record",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/requests/{id:uuid}/issue",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@issue",
+                    "name": "hms.bloodbank.requests.issue",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/crossmatches",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@crossmatches",
+                    "name": "hms.bloodbank.crossmatches.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/crossmatches/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showCrossmatch",
+                    "name": "hms.bloodbank.crossmatches.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/crossmatches/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@updateCrossmatch",
+                    "name": "hms.bloodbank.crossmatches.update",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/crossmatches/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@voidCrossmatch",
+                    "name": "hms.bloodbank.crossmatches.void",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/transfusions",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@transfusions",
+                    "name": "hms.bloodbank.transfusions.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/transfusions/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showTransfusion",
+                    "name": "hms.bloodbank.transfusions.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/transfusions/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@updateTransfusion",
+                    "name": "hms.bloodbank.transfusions.update",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/transfusions/{id:uuid}/start",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@startTransfusion",
+                    "name": "hms.bloodbank.transfusions.start",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/transfusions/{id:uuid}/complete",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@completeTransfusion",
+                    "name": "hms.bloodbank.transfusions.complete",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/transfusions/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@voidTransfusion",
+                    "name": "hms.bloodbank.transfusions.void",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/reactions",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@reactions",
+                    "name": "hms.bloodbank.reactions.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/reactions/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@showReaction",
+                    "name": "hms.bloodbank.reactions.show",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/transfusions/{id:uuid}/reactions",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@recordReaction",
+                    "name": "hms.bloodbank.reactions.record",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/reactions/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@updateReaction",
+                    "name": "hms.bloodbank.reactions.update",
+                    "filters": [
+                        "hms.can:bloodbank,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/blood/reactions/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@voidReaction",
+                    "name": "hms.bloodbank.reactions.void",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/blood/prices",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@prices",
+                    "name": "hms.bloodbank.prices.index",
+                    "filters": [
+                        "hms.can:bloodbank,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/blood/prices/{component}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BloodBankController@setPrice",
+                    "name": "hms.bloodbank.prices.set",
+                    "filters": [
+                        "hms.can:bloodbank,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/momo/providers",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@providers",
+                    "name": "hms.mobilemoney.providers.index",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/providers",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@storeProvider",
+                    "name": "hms.mobilemoney.providers.store",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/momo/providers/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@showProvider",
+                    "name": "hms.mobilemoney.providers.show",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/momo/providers/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@updateProvider",
+                    "name": "hms.mobilemoney.providers.update",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/providers/{id:uuid}/callback-token",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@rotateCallbackToken",
+                    "name": "hms.mobilemoney.providers.token",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/providers/{id:uuid}/verify",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@verifyProvider",
+                    "name": "hms.mobilemoney.providers.verify",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/momo/collections",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@collections",
+                    "name": "hms.mobilemoney.collections.index",
+                    "filters": [
+                        "hms.can:mobilemoney,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/collections",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@initiate",
+                    "name": "hms.mobilemoney.collections.initiate",
+                    "filters": [
+                        "hms.can:mobilemoney,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/momo/collections/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@showCollection",
+                    "name": "hms.mobilemoney.collections.show",
+                    "filters": [
+                        "hms.can:mobilemoney,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/collections/{id:uuid}/status",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@checkStatus",
+                    "name": "hms.mobilemoney.collections.status",
+                    "filters": [
+                        "hms.can:mobilemoney,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/collections/{id:uuid}/cancel",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@cancel",
+                    "name": "hms.mobilemoney.collections.cancel",
+                    "filters": [
+                        "hms.can:mobilemoney,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/collections/{id:uuid}/reconcile",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@reconcile",
+                    "name": "hms.mobilemoney.collections.reconcile",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/momo/collections/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@voidCollection",
+                    "name": "hms.mobilemoney.collections.void",
+                    "filters": [
+                        "hms.can:mobilemoney,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/momo/reconciliation",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@reconciliation",
+                    "name": "hms.mobilemoney.reconciliation",
+                    "filters": [
+                        "hms.can:mobilemoney,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/sources",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@sources",
+                    "name": "hms.dhis2.sources",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/datasets",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@datasets",
+                    "name": "hms.dhis2.datasets",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/datasets",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@createDataset",
+                    "name": "hms.dhis2.datasets.create",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/datasets/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@showDataset",
+                    "name": "hms.dhis2.datasets.show",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/dhis2/datasets/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@updateDataset",
+                    "name": "hms.dhis2.datasets.update",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/datasets/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@deactivateDataset",
+                    "name": "hms.dhis2.datasets.deactivate",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/datasets/{id:uuid}/activate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@activateDataset",
+                    "name": "hms.dhis2.datasets.activate",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/datasets/{id:uuid}/elements",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@addElement",
+                    "name": "hms.dhis2.elements.add",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/dhis2/elements/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@updateElement",
+                    "name": "hms.dhis2.elements.update",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/elements/{id:uuid}/deactivate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@deactivateElement",
+                    "name": "hms.dhis2.elements.deactivate",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/elements/{id:uuid}/activate",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@activateElement",
+                    "name": "hms.dhis2.elements.activate",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/connection",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@connection",
+                    "name": "hms.dhis2.connection",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/dhis2/connection",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@saveConnection",
+                    "name": "hms.dhis2.connection.save",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/returns",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@returns",
+                    "name": "hms.dhis2.returns",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@generate",
+                    "name": "hms.dhis2.returns.generate",
+                    "filters": [
+                        "hms.can:dhis2,create"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/returns/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@showReturn",
+                    "name": "hms.dhis2.returns.show",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/refresh",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@refresh",
+                    "name": "hms.dhis2.returns.refresh",
+                    "filters": [
+                        "hms.can:dhis2,create"
+                    ]
+                },
+                {
+                    "method": "PUT",
+                    "path": "/dhis2/returns/{id:uuid}/values/{valueId:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@amendValue",
+                    "name": "hms.dhis2.returns.amend",
+                    "filters": [
+                        "hms.can:dhis2,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/ready",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@markReady",
+                    "name": "hms.dhis2.returns.ready",
+                    "filters": [
+                        "hms.can:dhis2,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/reopen",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@reopen",
+                    "name": "hms.dhis2.returns.reopen",
+                    "filters": [
+                        "hms.can:dhis2,create"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/submit",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@submit",
+                    "name": "hms.dhis2.returns.submit",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/response",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@recordResponse",
+                    "name": "hms.dhis2.returns.response",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/dhis2/returns/{id:uuid}/void",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@voidReturn",
+                    "name": "hms.dhis2.returns.void",
+                    "filters": [
+                        "hms.can:dhis2,all"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/returns/{id:uuid}/csv",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@csv",
+                    "name": "hms.dhis2.returns.csv",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/dhis2/returns/{id:uuid}/payload",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\Dhis2Controller@payload",
+                    "name": "hms.dhis2.returns.payload",
+                    "filters": [
+                        "hms.can:dhis2,view"
+                    ]
+                }
+            ]
+        },
+        {
+            "filters": [
+                "hms.momo-callback"
+            ],
+            "routes": [
+                {
+                    "method": "POST",
+                    "path": "/momo/callback/{token:alphanum}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\MobileMoneyController@callback",
+                    "name": "hms.mobilemoney.callback"
                 }
             ]
         }
@@ -2359,7 +3982,25 @@
             "type": "bool",
             "required": false,
             "default": false
+        },
+        {
+            "key": "HMS_PASSWORD_SETUP_TTL",
+            "type": "int",
+            "required": false,
+            "default": 172800
+        },
+        {
+            "key": "HMS_PASSWORD_RESET_TTL",
+            "type": "int",
+            "required": false,
+            "default": 3600
+        },
+        {
+            "key": "HMS_PASSWORD_LINK_MAX_PER_HOUR",
+            "type": "int",
+            "required": false,
+            "default": 5
         }
     ],
-    "documentation": "Red Sea Specialized Medical Service — the whole v1 hospital management system: patients and visits, triage vitals, consultations, laboratory, nursing procedures, the four catalogues, medicine stock, the pharmacy POS, billing with cash receipts and debts, shifts and cash reconciliation, expenditures, the ten reports and six dashboards, the audit log, in-app notices, ESC/POS printing, and two-way branch-to-cloud synchronisation. Works entirely offline; the cloud is never on the path of a clinical or cash operation."
+    "documentation": "Red Sea Specialized Medical Service \u2014 the whole v1 hospital management system: patients and visits, triage vitals, consultations, laboratory, nursing procedures, the four catalogues, medicine stock, the pharmacy POS, billing with cash receipts and debts, shifts and cash reconciliation, expenditures, the ten reports and six dashboards, the audit log, in-app notices, ESC/POS printing, and two-way branch-to-cloud synchronisation. Works entirely offline; the cloud is never on the path of a clinical or cash operation."
 }

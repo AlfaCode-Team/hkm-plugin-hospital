@@ -220,7 +220,7 @@ final class CatalogRepository extends HospitalRepository
             return self::normaliseAll(
                 $this->db->query(
                     'SELECT * FROM hms_price_history WHERE catalog = :catalog AND item_id = :item'
-                    . ' AND is_voided = :live ORDER BY changed_at DESC' . $this->dialect()->page($limit),
+                    . ' AND is_voided = :live ORDER BY changed_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit),
                     ['catalog' => $kind->value, 'item' => $itemId, 'live' => 0],
                 ),
                 [],

@@ -202,7 +202,7 @@ final class StockRepository extends HospitalRepository
             return self::normaliseAll(
                 $this->db->query(
                     'SELECT * FROM hms_stock_movements WHERE ' . $where . ' AND medicine_id = :medicine'
-                    . ' ORDER BY moved_at DESC, id DESC' . $this->dialect()->page($limit, $offset),
+                    . ' ORDER BY moved_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit, $offset),
                     $params + ['medicine' => $medicineId],
                 ),
                 [],

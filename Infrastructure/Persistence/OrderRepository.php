@@ -46,7 +46,7 @@ final class OrderRepository extends HospitalRepository
                 . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
                 . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')'
-                . ' ORDER BY o.ordered_at ASC, o.id ASC' . $this->dialect()->page($limit),
+                . ' ORDER BY o.ordered_at ASC, o.rev ASC, o.id ASC' . $this->dialect()->page($limit),
                 $params + $statusParams,
             );
 
@@ -79,7 +79,7 @@ final class OrderRepository extends HospitalRepository
         return $this->guard('read a visit\'s lab orders', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_lab_orders WHERE visit_id = :visit AND is_voided = :live'
-                . ' ORDER BY ordered_at ASC',
+                . ' ORDER BY ordered_at ASC, rev ASC, id ASC',
                 ['visit' => $visitId, 'live' => 0],
             ),
         ));
@@ -103,7 +103,7 @@ final class OrderRepository extends HospitalRepository
         return $this->guard('read lab results', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_lab_results WHERE lab_order_id = :order AND is_voided = :live'
-                . ' ORDER BY entered_at ASC, id ASC',
+                . ' ORDER BY entered_at ASC, rev ASC, id ASC',
                 ['order' => $labOrderId, 'live' => 0],
             ),
             ['is_abnormal'],
@@ -190,7 +190,7 @@ final class OrderRepository extends HospitalRepository
                 . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
                 . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')'
-                . ' ORDER BY o.ordered_at ASC' . $this->dialect()->page($limit),
+                . ' ORDER BY o.ordered_at ASC, o.rev ASC, o.id ASC' . $this->dialect()->page($limit),
                 $params + $statusParams,
             );
 
@@ -219,7 +219,7 @@ final class OrderRepository extends HospitalRepository
         return $this->guard('read a visit\'s procedures', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_procedure_orders WHERE visit_id = :visit AND is_voided = :live'
-                . ' ORDER BY ordered_at ASC',
+                . ' ORDER BY ordered_at ASC, rev ASC, id ASC',
                 ['visit' => $visitId, 'live' => 0],
             ),
         ));
@@ -248,6 +248,8 @@ final class OrderRepository extends HospitalRepository
     /** @param array<string, mixed> $columns */
     public function insertPrescriptionItem(array $columns, WriteStamp $stamp): void
     {
+        $columns = $this->withLineNo($columns, 'hms_prescription_items', 'prescription_id');
+
         $this->guard('add a prescribed medicine', fn() => $this->insertRow($columns, $stamp, 'hms_prescription_items'));
     }
 
@@ -284,7 +286,7 @@ final class OrderRepository extends HospitalRepository
         return $this->guard('read prescribed medicines', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_prescription_items WHERE prescription_id = :presc AND is_voided = :live'
-                . ' ORDER BY created_at ASC, id ASC',
+                . ' ORDER BY line_no ASC, created_at ASC, id ASC',
                 ['presc' => $prescriptionId, 'live' => 0],
             ),
             ['dispensed'],
@@ -298,7 +300,7 @@ final class OrderRepository extends HospitalRepository
         return $this->guard('read a visit\'s prescriptions', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_prescriptions WHERE visit_id = :visit AND is_voided = :live'
-                . ' ORDER BY prescribed_at ASC',
+                . ' ORDER BY prescribed_at ASC, rev ASC, id ASC',
                 ['visit' => $visitId, 'live' => 0],
             ),
         ));
@@ -327,7 +329,7 @@ final class OrderRepository extends HospitalRepository
                 . ' INNER JOIN hms_visits v ON v.id = pr.visit_id'
                 . ' LEFT JOIN hms_bills b ON b.visit_id = pr.visit_id AND b.is_voided = :billlive'
                 . ' WHERE ' . $where . ' AND pr.status = :pending'
-                . ' ORDER BY pr.prescribed_at ASC' . $this->dialect()->page($limit),
+                . ' ORDER BY pr.prescribed_at ASC, pr.rev ASC, pr.id ASC' . $this->dialect()->page($limit),
                 $params + ['pending' => 'pending', 'billlive' => 0],
             );
 

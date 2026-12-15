@@ -272,15 +272,15 @@ final class DebtsAndShiftsTest extends TestCase
 
         self::assertSame(
             'RS-000001',
-            $this->hms->rows('SELECT patient_no FROM hms_patients ORDER BY created_at')[0]['patient_no'],
+            $this->hms->rows('SELECT patient_no FROM hms_patients ORDER BY created_at, rev, id')[0]['patient_no'],
         );
         self::assertSame(
             'RS-V000001',
-            $this->hms->rows('SELECT visit_no FROM hms_visits ORDER BY created_at')[0]['visit_no'],
+            $this->hms->rows('SELECT visit_no FROM hms_visits ORDER BY created_at, rev, id')[0]['visit_no'],
         );
         self::assertSame(
             'RS-B000001',
-            $this->hms->rows('SELECT bill_no FROM hms_bills ORDER BY created_at')[0]['bill_no'],
+            $this->hms->rows('SELECT bill_no FROM hms_bills ORDER BY created_at, rev, id')[0]['bill_no'],
         );
     }
 

@@ -19,12 +19,19 @@ namespace Plugins\Hospital\Infrastructure\Persistence;
  * So a bill never has a conflict to resolve — only one machine in the world
  * ever writes it — while a medicine's price genuinely can, and the owner wins.
  *
- * A TABLE NOT IN THIS LIST DOES NOT SYNC, and three of them deliberately do
+ * A TABLE NOT IN THIS LIST DOES NOT SYNC, and four of them deliberately do
  * not:
  *
  *   hms_sessions          live logins. Shipping credentials between sites is a
  *                         way to lose them, and a session on the branch server
  *                         means nothing in the cloud.
+ *   hms_password_resets   unspent password-setup links — a credential in
+ *                         flight, for the same reason. Copying one to every
+ *                         branch multiplies the databases it can be read out
+ *                         of by the number of branches, and buys nothing: the
+ *                         flow only ever completes against the cloud, because
+ *                         the branch node signs in online and has no local
+ *                         password store to set.
  *   hms_number_sequences  each branch owns its counters (6.3). A cloud copy
  *                         overwriting one would issue a receipt number twice,
  *                         which is the single failure 6.3 exists to prevent.
@@ -99,6 +106,29 @@ final class SyncCatalogue
         'hms_notifications',
         'hms_print_log',
         'hms_audit_log',
+        'hms_diagnoses',
+        'hms_imaging_orders',
+        'hms_imaging_reports',
+        'hms_pregnancies',
+        'hms_anc_visits',
+        'hms_deliveries',
+        'hms_births',
+        'hms_postnatal_visits',
+        'hms_theatre_cases',
+        'hms_theatre_consents',
+        'hms_theatre_checklists',
+        'hms_theatre_counts',
+        'hms_operation_notes',
+        'hms_operation_note_amendments',
+        'hms_blood_donations',
+        'hms_blood_units',
+        'hms_blood_requests',
+        'hms_crossmatches',
+        'hms_transfusions',
+        'hms_transfusion_reactions',
+        'hms_momo_transactions',
+        'hms_dhis2_reports',
+        'hms_dhis2_report_values',
     ];
 
     /**
@@ -143,6 +173,13 @@ final class SyncCatalogue
         // The asset register is the owner's inventory of what the
         // hospital owns, wherever it stands.
         'hms_assets',
+        'hms_icd10_codes',
+        'hms_imaging_modalities',
+        'hms_theatres',
+        'hms_blood_donors',
+        'hms_blood_component_prices',
+        'hms_dhis2_datasets',
+        'hms_dhis2_elements',
     ];
 
     /** @return list<string> every table that crosses, parents first */

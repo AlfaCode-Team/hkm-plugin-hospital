@@ -151,7 +151,12 @@ final class SchemaAndWiringTest extends TestCase
         // green, and no longer testing anything. A declared count is what makes
         // that kind of silent narrowing fail instead of pass. Raise it when
         // routes are added; never lower it to make a run go green.
-        self::assertCount(252, $routes, 'the manifest no longer declares 252 routes');
+        // 252 -> 406 across December 2026: clinical coding (+14), imaging
+        // (+16), maternity (+26), theatre (+37), the blood bank (+46) and
+        // mobile money (+15, of which one is the provider callback that sits
+        // outside the hms.auth group — see test_which_routes_are_public) and
+        // HMIS/DHIS2 reporting (+25).
+        self::assertCount(431, $routes, 'the manifest no longer declares 431 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);
@@ -221,11 +226,54 @@ final class SchemaAndWiringTest extends TestCase
             self::assertNotContains('hms.auth', $route['filters'] ?? []);
         }
 
-        // And everything else is behind it, named once on the group.
-        self::assertSame([['hms.auth']], array_map(
+        // And everything else is behind a gate, named once on its group.
+        //
+        // ── WHY THERE ARE NOW TWO GROUPS AND NOT ONE ────────────────────────
+        //
+        // This asserted `[['hms.auth']]` — a single group — until mobile money
+        // arrived, and the change was made deliberately rather than to get a
+        // run green. MTN and Airtel post the result of a collection back to us
+        // asynchronously. They have no session and cannot be given one, so the
+        // callback CANNOT sit behind `hms.auth`; a second group is the only
+        // honest way to say that, and saying it here is the point.
+        //
+        // What makes it safe is not the group, it is three facts asserted
+        // below and in MobileMoneyTest:
+        //
+        //   1. the route carries its OWN filter, `hms.momo-callback`, which
+        //      matches the token in the path against the SHA-256 digest of a
+        //      live provider using hash_equals;
+        //   2. it carries no `hms.can`, because there is no person to gate —
+        //      and a `hms.can` without `hms.auth` fails closed anyway, which is
+        //      what AuthoriseStage does when the context is missing;
+        //   3. PASSING THE GATE STILL CREDITS NOTHING. The callback body is
+        //      stored as a record and believed for nothing; it yields only a
+        //      reference, and the money is confirmed by asking the provider
+        //      what that reference's status is. A forged callback therefore
+        //      cannot mark a bill paid even if the token leaked.
+        //
+        // A THIRD group appearing here is a new unauthenticated surface and
+        // must be argued for in the same terms, not appended to this list.
+        self::assertSame([['hms.auth'], ['hms.momo-callback']], array_map(
             static fn(array $g): array => $g['filters'],
             $manifest['groups'],
         ));
+
+        // The non-auth group holds exactly the callback, and nothing has been
+        // smuggled in beside it.
+        $callbackGroup = $manifest['groups'][1];
+
+        self::assertCount(1, $callbackGroup['routes']);
+        self::assertSame('POST', $callbackGroup['routes'][0]['method']);
+        self::assertSame('/momo/callback/{token:alphanum}', $callbackGroup['routes'][0]['path']);
+
+        // No `hms.can` on it, on the route or on the group: there is no person
+        // to authorise, and naming one would be a gate that always refuses.
+        foreach ($callbackGroup['routes'] as $route) {
+            foreach ($route['filters'] ?? [] as $filter) {
+                self::assertStringStartsNotWith('hms.can', $filter);
+            }
+        }
     }
 
     public function test_a_repository_cannot_be_reached_from_outside_the_module(): void

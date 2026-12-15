@@ -16,6 +16,19 @@ enum Role: string
     case Lab      = 'lab';
     case Pharmacy = 'pharmacy';
 
+    // ── Added with the departments of 2026-12 ────────────────────────────
+    // Each of these exists because a module was added that somebody has to
+    // RUN, and handing that job to an existing role was wrong in a way that
+    // matters: a lab technician is not a radiographer, and giving the lab
+    // row 'A' on imaging would have let anyone who reads blood results
+    // report a chest X-ray. A new department gets a new role, and the
+    // matrix below grants it the minimum that lets it work.
+    case Radiographer = 'radiographer';
+    case Midwife      = 'midwife';
+    case Theatre      = 'theatre';
+    case BloodBank    = 'bloodbank';
+    case Records      = 'records';
+
     public static function parse(string $value): self
     {
         return self::tryFrom(strtolower(trim($value)))
@@ -49,6 +62,11 @@ enum Role: string
             self::Doctor   => 'Doctor',
             self::Lab      => 'Lab Technician',
             self::Pharmacy => 'Pharmacy Attendant',
+            self::Radiographer => 'Radiographer',
+            self::Midwife      => 'Midwife',
+            self::Theatre      => 'Theatre / Operating Room',
+            self::BloodBank    => 'Blood Bank Technician',
+            self::Records      => 'Health Records Officer',
         };
     }
 }

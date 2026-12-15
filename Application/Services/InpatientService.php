@@ -575,7 +575,17 @@ final readonly class InpatientService implements InpatientServiceContract
                         Money::of($line['rate']),
                         // Idempotent per BED, not per admission: a stay that
                         // moved ward produces two lines and both must survive.
-                        sourceId: $admissionId . ':' . $index,
+                        //
+                        // HASHED TO FIT. `hms_bill_items.source_id` is
+                        // char(36) — one UUID wide — and `$admissionId . ':0'`
+                        // is 38. SQLite's TEXT has no length, so it stored the
+                        // overflow silently; MariaDB in strict mode refuses it
+                        // with "Data too long for column 'source_id'" and the
+                        // whole DISCHARGE fails. A deterministic digest of the
+                        // same composite key keeps the per-bed idempotency and
+                        // fits, which is what VisitService already does for a
+                        // visit's service charges.
+                        sourceId: substr(hash('sha256', $admissionId . '|' . $index), 0, 36),
                     );
                 }
 

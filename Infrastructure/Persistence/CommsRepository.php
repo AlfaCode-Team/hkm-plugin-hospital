@@ -81,7 +81,7 @@ final class CommsRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT m.*, r.read_at FROM hms_messages m' . $readJoin
-                . ' WHERE ' . $where . ' ORDER BY m.sent_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY m.sent_at DESC, m.rev DESC, m.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
@@ -100,7 +100,7 @@ final class CommsRepository extends HospitalRepository
             $total = $this->db->queryOne('SELECT COUNT(*) AS n FROM hms_messages WHERE ' . $where, $params);
 
             $rows = $this->db->query(
-                'SELECT * FROM hms_messages WHERE ' . $where . ' ORDER BY sent_at DESC'
+                'SELECT * FROM hms_messages WHERE ' . $where . ' ORDER BY sent_at DESC, rev DESC, id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );
@@ -177,7 +177,7 @@ final class CommsRepository extends HospitalRepository
             return self::normaliseAll(
                 $this->db->query(
                     'SELECT * FROM hms_notices WHERE ' . $where
-                    . ' ORDER BY is_pinned DESC, posted_at DESC' . $this->dialect()->page($limit),
+                    . ' ORDER BY is_pinned DESC, posted_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit),
                     $params,
                 ),
                 ['is_pinned'],
@@ -237,7 +237,7 @@ final class CommsRepository extends HospitalRepository
 
             return self::normaliseAll(
                 $this->db->query(
-                    'SELECT * FROM hms_reminders WHERE ' . $where . ' ORDER BY remind_at ASC'
+                    'SELECT * FROM hms_reminders WHERE ' . $where . ' ORDER BY remind_at ASC, rev ASC, id ASC'
                     . $this->dialect()->page($limit),
                     $params,
                 ),
@@ -286,7 +286,7 @@ final class CommsRepository extends HospitalRepository
                 $this->db->query(
                     'SELECT * FROM hms_sms_messages WHERE ' . $where . ' AND status = :queued'
                     . ' AND (send_after IS NULL OR send_after <= :now)'
-                    . ' ORDER BY queued_at ASC' . $this->dialect()->page($limit),
+                    . ' ORDER BY queued_at ASC, rev ASC, id ASC' . $this->dialect()->page($limit),
                     $params + ['queued' => 'queued', 'now' => $now],
                 ),
                 [],
@@ -311,7 +311,7 @@ final class CommsRepository extends HospitalRepository
             $total = $this->db->queryOne('SELECT COUNT(*) AS n FROM hms_sms_messages WHERE ' . $where, $params);
 
             $rows = $this->db->query(
-                'SELECT * FROM hms_sms_messages WHERE ' . $where . ' ORDER BY queued_at DESC'
+                'SELECT * FROM hms_sms_messages WHERE ' . $where . ' ORDER BY queued_at DESC, rev DESC, id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,
             );

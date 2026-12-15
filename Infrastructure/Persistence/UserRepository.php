@@ -21,8 +21,15 @@ use Plugins\Hospital\Application\Context\WriteStamp;
  */
 final class UserRepository extends HospitalRepository
 {
-    /** The columns safe to hand to a client. */
-    private const string SAFE = 'id, username, full_name, phone, branch_id, is_active, failed_attempts,'
+    /**
+     * The columns safe to hand to a client.
+     *
+     * `email` is in here and `password_hash` is not, which is the whole
+     * distinction: an address is how a hospital reaches its own staff and is
+     * shown on the staff screen, while a hash is a credential and leaves this
+     * class through {@see findForLogin()} alone.
+     */
+    private const string SAFE = 'id, username, full_name, phone, email, branch_id, is_active, failed_attempts,'
         . ' locked_until, last_login_at, must_change_password, created_at, updated_at, rev, is_voided';
 
     private const array BOOLEANS = ['is_active', 'must_change_password'];
@@ -333,6 +340,146 @@ final class UserRepository extends HospitalRepository
             }
 
             return (int) ($this->db->queryOne($sql, $params)['total'] ?? 0);
+        });
+    }
+
+    // ───────────────────────────────── password setup and reset tokens ──
+    //
+    // `hms_password_resets` is the fourth table this repository owns, and like
+    // `hms_sessions` it DOES NOT SYNC — it is absent from SyncCatalogue, so a
+    // live setup link exists in exactly one database. The migration
+    // 2026_12_14_000001 says why.
+    //
+    // Every read below is BY DIGEST. The raw token is never stored, never
+    // logged, and never compared in PHP against a stored value — so there is
+    // no timing signal, and a stolen database is not a set of live links.
+
+    /**
+     * The account an address belongs to — the "I forgot my password" lookup.
+     *
+     * Lower-cased on the way in because that is how addresses are stored: one
+     * typed `Owner@Clinic.test` into a reset form must find the row written as
+     * `owner@clinic.test`, or the feature silently does nothing for half the
+     * people who use it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByEmail(string $email): ?array
+    {
+        return $this->guard('read a user by email', function () use ($email): ?array {
+            $email = strtolower(trim($email));
+
+            if ($email === '') {
+                return null;
+            }
+
+            $row = $this->db->queryOne(
+                'SELECT ' . self::SAFE . ' FROM hms_users'
+                . ' WHERE email = :email AND is_voided = :live',
+                ['email' => $email, 'live' => 0],
+            );
+
+            return $row === null ? null : self::normalise($row, self::BOOLEANS, self::INTEGERS);
+        });
+    }
+
+    /** @param array<string, mixed> $columns */
+    public function openReset(array $columns, WriteStamp $stamp): void
+    {
+        $this->guard(
+            'issue a password link',
+            fn() => $this->insertRow($columns, $stamp, 'hms_password_resets'),
+        );
+    }
+
+    /**
+     * The LIVE token behind a digest, with the account it belongs to.
+     *
+     * "Live" is three conditions and all three are in the WHERE rather than in
+     * PHP afterwards: not yet redeemed, not yet expired, not voided. A check
+     * made after the read is a check somebody can forget to make.
+     *
+     * The ACCOUNT must be live too. An owner deactivated between the mail going
+     * out and the link being opened must not be able to set a password and walk
+     * back in.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findReset(string $tokenHash, string $now): ?array
+    {
+        return $this->guard('read a password link', function () use ($tokenHash, $now): ?array {
+            $row = $this->db->queryOne(
+                'SELECT r.id AS reset_id, r.user_id, r.purpose, r.expires_at,'
+                . ' u.username, u.full_name, u.email, u.branch_id, u.is_active'
+                . ' FROM hms_password_resets r'
+                . ' INNER JOIN hms_users u ON u.id = r.user_id'
+                . ' WHERE r.token_hash = :hash AND r.used_at IS NULL AND r.expires_at > :now'
+                . '   AND r.is_voided = :live AND u.is_voided = :live2 AND u.is_active = :active',
+                ['hash' => $tokenHash, 'now' => $now, 'live' => 0, 'live2' => 0, 'active' => 1],
+            );
+
+            return $row === null ? null : self::normalise($row, ['is_active']);
+        });
+    }
+
+    /**
+     * Mark one token redeemed.
+     *
+     * Single use is enforced HERE, in the UPDATE's own WHERE clause, and not by
+     * the caller having read `used_at` a moment earlier: two browsers opening
+     * the same link at the same instant must not both succeed, and the affected
+     * row count is what tells the caller which one did.
+     *
+     * Returns 1 when this call redeemed it, 0 when it was already spent.
+     */
+    public function redeemReset(string $resetId, string $now): int
+    {
+        return $this->guard(
+            'redeem a password link',
+            fn(): int => $this->db->execute(
+                'UPDATE hms_password_resets SET used_at = :now, updated_at = :now2'
+                . ' WHERE id = :id AND used_at IS NULL',
+                ['now' => $now, 'now2' => $now, 'id' => $resetId],
+            ),
+        );
+    }
+
+    /**
+     * Retire every outstanding link for one account.
+     *
+     * Called when a new link is issued, and again once a password is set — so
+     * an older mail (forwarded, left open in an inbox, or sent to an address
+     * that turned out to be wrong) stops working the moment a newer one exists.
+     */
+    public function retireResets(string $userId, string $now): void
+    {
+        $this->guard('retire password links', function () use ($userId, $now): void {
+            $this->db->execute(
+                'UPDATE hms_password_resets SET used_at = :now, updated_at = :now2'
+                . ' WHERE user_id = :user AND used_at IS NULL',
+                ['now' => $now, 'now2' => $now, 'user' => $userId],
+            );
+        });
+    }
+
+    /**
+     * How many links this account has asked for since a moment.
+     *
+     * The per-ACCOUNT half of the rate guard. The per-IP half is the `throttle`
+     * route filter, and neither replaces the other: throttling alone lets one
+     * caller spread requests across a hospital's whole staff list from a single
+     * address, and this alone lets a botnet ask once per address per account.
+     */
+    public function resetsSince(string $userId, string $since): int
+    {
+        return $this->guard('count password links', function () use ($userId, $since): int {
+            $row = $this->db->queryOne(
+                'SELECT COUNT(*) AS total FROM hms_password_resets'
+                . ' WHERE user_id = :user AND created_at > :since',
+                ['user' => $userId, 'since' => $since],
+            );
+
+            return (int) ($row['total'] ?? 0);
         });
     }
 }

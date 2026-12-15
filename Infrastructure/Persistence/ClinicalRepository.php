@@ -28,7 +28,7 @@ final class ClinicalRepository extends HospitalRepository
         return $this->guard('read a patient\'s allergies', fn(): array => self::normaliseAll(
             $this->db->query(
                 'SELECT * FROM hms_patient_allergies WHERE patient_id = :p AND is_voided = :live'
-                . ' ORDER BY noted_at DESC',
+                . ' ORDER BY noted_at DESC, rev DESC, id DESC',
                 ['p' => $patientId, 'live' => 0],
             ),
         ));
@@ -71,7 +71,7 @@ final class ClinicalRepository extends HospitalRepository
     {
         return $this->guard('read a visit\'s screenings', fn(): array => self::normaliseAll(
             $this->db->query(
-                'SELECT * FROM hms_screenings WHERE visit_id = :v AND is_voided = :live ORDER BY screened_at DESC',
+                'SELECT * FROM hms_screenings WHERE visit_id = :v AND is_voided = :live ORDER BY screened_at DESC, rev DESC, id DESC',
                 ['v' => $visitId, 'live' => 0],
             ),
         ));
@@ -161,7 +161,7 @@ final class ClinicalRepository extends HospitalRepository
             $rows = $this->db->query(
                 'SELECT r.*, p.full_name AS patient_name, p.patient_no'
                 . ' FROM hms_referrals r INNER JOIN hms_patients p ON p.id = r.patient_id'
-                . ' WHERE ' . $where . ' ORDER BY r.referred_at DESC' . $this->dialect()->page($limit, $offset),
+                . ' WHERE ' . $where . ' ORDER BY r.referred_at DESC, r.rev DESC, r.id DESC' . $this->dialect()->page($limit, $offset),
                 $params,
             );
 
