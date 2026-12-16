@@ -156,7 +156,12 @@ final class SchemaAndWiringTest extends TestCase
         // mobile money (+15, of which one is the provider callback that sits
         // outside the hms.auth group — see test_which_routes_are_public) and
         // HMIS/DHIS2 reporting (+25).
-        self::assertCount(431, $routes, 'the manifest no longer declares 431 routes');
+        // 431 -> 432: GET /visits/doctors, so reception can name the doctor a
+        // visit is for when it opens one.
+        // 432 -> 433: GET /visits/consultation-fees, so the same clerk can pick
+        // the consultation being charged for without reading the Services price
+        // list, which is the administrator's screen.
+        self::assertCount(433, $routes, 'the manifest no longer declares 433 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);

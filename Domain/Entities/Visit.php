@@ -14,12 +14,13 @@ use Plugins\Hospital\Domain\ValueObjects\VisitType;
  * One encounter, from registration to payment and discharge (SRS 1.3).
  *
  * The visit is where the whole system meets: the queues are its status, the
- * bill hangs off it, and every department's work is attached to it. So the two
+ * bill hangs off it, and every department's work is attached to it. So the
  * rules that must never be broken live here rather than in the four services
  * that move it —
  *
- *   a finished visit cannot be reopened, and
- *   every status change is recorded with who made it and when (4.2).
+ *   a finished visit cannot be reopened,
+ *   every status change is recorded with who made it and when (4.2), and
+ *   a consultation that was charged for is not opened until it is paid for.
  *
  * The second is why `moveTo()` returns the log entry instead of the caller
  * writing one: a move that is recorded in `visits.status` but not in
@@ -40,6 +41,9 @@ final class Visit
         private ?string $doctorId,
         private readonly ?string $admittedAt,
         private ?string $dischargedAt,
+        private readonly ?string $consultationServiceId,
+        private readonly int $consultationFee,
+        private readonly bool $feeRequired,
     ) {
     }
 
@@ -49,6 +53,9 @@ final class Visit
         Uuid $patientId,
         VisitType $type,
         \DateTimeImmutable $at,
+        ?string $consultationServiceId = null,
+        int $consultationFee = 0,
+        bool $feeRequired = false,
     ): self {
         return new self(
             id:           $id,
@@ -62,6 +69,12 @@ final class Visit
             // invent dates for the visits already in the database.
             admittedAt:   $type === VisitType::Inpatient ? $at->format('Y-m-d H:i:s') : null,
             dischargedAt: null,
+            consultationServiceId: $consultationServiceId,
+            consultationFee:       $consultationFee,
+            // A fee of nothing is never "required": a free consultation that
+            // claimed to be awaiting payment would stop a doctor for ever,
+            // since no payment can clear a zero balance.
+            feeRequired:           $feeRequired && $consultationFee > 0,
         );
     }
 
@@ -77,6 +90,16 @@ final class Visit
             doctorId:     isset($row['doctor_id']) && $row['doctor_id'] !== null ? (string) $row['doctor_id'] : null,
             admittedAt:   isset($row['admitted_at']) && $row['admitted_at'] !== null ? (string) $row['admitted_at'] : null,
             dischargedAt: isset($row['discharged_at']) && $row['discharged_at'] !== null ? (string) $row['discharged_at'] : null,
+            consultationServiceId: isset($row['consultation_service_id']) && $row['consultation_service_id'] !== null
+                ? (string) $row['consultation_service_id']
+                : null,
+            // Absent keys rather than null ones, because this also reconstitutes
+            // rows read before the columns existed — a `SELECT` written against
+            // the old schema, and a push from a branch node that has not taken
+            // the migration yet. Both mean "no fee was recorded", which is the
+            // same thing as an ungated visit.
+            consultationFee: (int) ($row['consultation_fee'] ?? 0),
+            feeRequired:     (bool) ($row['fee_required'] ?? false),
         );
     }
 
@@ -141,6 +164,80 @@ final class Visit
         $this->doctorId ??= $doctorId;
     }
 
+    public function consultationServiceId(): ?string
+    {
+        return $this->consultationServiceId;
+    }
+
+    public function consultationFee(): int
+    {
+        return $this->consultationFee;
+    }
+
+    public function feeRequired(): bool
+    {
+        return $this->feeRequired;
+    }
+
+    /**
+     * What is still owed on the consultation fee, given what the visit's bill
+     * has taken.
+     *
+     * MEASURED AGAINST THE BILL'S `paid`, NOT ITS `balance`. The balance is the
+     * whole visit's: a doctor who orders two lab tests raises it, and a visit
+     * opened with a procedure charge beside the consultation starts with both
+     * in it. Neither tells anybody whether the fee at the door was settled.
+     * `paid` does, because the consultation fee is the FIRST thing charged on a
+     * visit — reception puts it on the bill as the visit is opened, before any
+     * department has ordered anything — so the first money the cashier takes is
+     * money against it.
+     *
+     * Zero when nothing was required, when the fee was free, and when enough
+     * has been taken.
+     */
+    public function feeOutstanding(int $paidOnBill): int
+    {
+        if (!$this->feeRequired) {
+            return 0;
+        }
+
+        return max(0, $this->consultationFee - max(0, $paidOnBill));
+    }
+
+    /**
+     * The gate on the doctor's door.
+     *
+     * A hospital that charges for a consultation needs the money collected
+     * before the consultation, not after it: once the patient has been seen
+     * there is nothing left to withhold, and a bill chased afterwards is the
+     * debt the debtors report (8.4) exists to list. So the visit refuses to be
+     * opened rather than the doctor being trusted to check — a doctor reading a
+     * queue of thirty cannot be asked to cross-reference a bill for each one.
+     *
+     * It is deliberately NOT a permission: an administrator is not more
+     * entitled to treat an unpaid patient than a doctor is. Waiving the fee is
+     * its own, visible gesture — reception opens the visit without the tick, or
+     * the cashier settles the bill — and both leave a record. A permission
+     * check here would have let the gate be stepped over silently.
+     *
+     * @throws \DomainException with the shortfall in words
+     */
+    public function assertConsultationFeeCleared(int $paidOnBill): void
+    {
+        $owed = $this->feeOutstanding($paidOnBill);
+
+        if ($owed === 0) {
+            return;
+        }
+
+        throw new \DomainException(sprintf(
+            'The consultation fee on this visit has not been cleared. %s of %s is still owed, '
+            . 'so the patient has to settle it at the cashier before a doctor can open the visit.',
+            number_format($owed),
+            number_format($this->consultationFee),
+        ));
+    }
+
     public function assertOpen(string $action): void
     {
         if ($this->status->isFinal()) {
@@ -173,6 +270,9 @@ final class Visit
             'doctor_id'     => $this->doctorId,
             'admitted_at'   => $this->admittedAt,
             'discharged_at' => $this->dischargedAt,
+            'consultation_service_id' => $this->consultationServiceId,
+            'consultation_fee'        => $this->consultationFee,
+            'fee_required'            => $this->feeRequired ? 1 : 0,
         ];
     }
 }

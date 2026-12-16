@@ -19,6 +19,7 @@ use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\BillItemType;
 use Plugins\Hospital\Domain\ValueObjects\CatalogKind;
 use Plugins\Hospital\Domain\ValueObjects\Money;
+use Plugins\Hospital\Domain\ValueObjects\Role;
 use Plugins\Hospital\Domain\ValueObjects\Uuid;
 use Plugins\Hospital\Domain\ValueObjects\VisitStatus;
 use Plugins\Hospital\Domain\ValueObjects\VisitType;
@@ -30,6 +31,7 @@ use Plugins\Hospital\Infrastructure\Persistence\PatientRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SequenceRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\StockRepository;
+use Plugins\Hospital\Infrastructure\Persistence\UserRepository;
 use Plugins\Hospital\Infrastructure\Persistence\VisitRepository;
 
 /**
@@ -66,6 +68,13 @@ final readonly class VisitService implements VisitServiceContract
          * class existing.
          */
         private ?ClinicalServiceContract $clinical = null,
+        /**
+         * Staff accounts, read-only, so reception can name the doctor a visit
+         * is for. NULLABLE for the reason `clinical` is: a deployment that has
+         * not wired it opens visits exactly as it did before, with the doctor
+         * left for whoever writes the consultation to claim.
+         */
+        private ?UserRepository $users = null,
     ) {
     }
 
@@ -74,15 +83,29 @@ final readonly class VisitService implements VisitServiceContract
         $context->assertCan('visits', AccessLevel::View);
 
         $status = VisitStatus::forQueue($queue);
-        $rows   = $this->visits->queue($context->branchFilterFor('visits'), $status);
+        $branch = $context->branchFilterFor('visits');
+        $rows   = $this->visits->queue($branch, $status);
         $now    = $this->work->now();
 
-        return array_map(function (array $row) use ($now): array {
+        // What the cashier has taken on each of these visits, for the whole
+        // page in one query. Without it the doctor's queue can say a fee is
+        // required but not whether it is settled, which would make every row
+        // look blocked — and asking per row is thirty queries on a screen that
+        // refreshes on a timer.
+        $paid = $this->bills->paidForVisits(array_column($rows, 'id'), $branch);
+
+        return array_map(function (array $row) use ($now, $paid): array {
             // FR-3.1 wants the waiting time on the doctor's queue. Computed
             // here rather than in SQL: the four supported drivers each spell
             // date arithmetic differently and none of them portably.
             $since = new \DateTimeImmutable((string) $row['created_at']);
             $row['waitingMinutes'] = max(0, (int) floor(($now->getTimestamp() - $since->getTimestamp()) / 60));
+
+            // Through the ENTITY, so the queue and the gate cannot disagree
+            // about what is owed. A badge that said "paid" over a door that
+            // refuses is worse than no badge.
+            $row['feeOutstanding'] = Visit::reconstitute($row)
+                ->feeOutstanding((int) ($paid[(string) $row['id']] ?? 0));
 
             return $row;
         }, $rows);
@@ -154,6 +177,16 @@ final readonly class VisitService implements VisitServiceContract
             $prescriptions[$i]['items'] = $this->orders->prescriptionItems((string) $prescription['id']);
         }
 
+        $bill = $this->bills->findForVisit($id, $branch);
+
+        // What the gate on the doctor's door would say, carried on the visit
+        // itself so the screen can show it beside the status rather than
+        // leaving the doctor to compare a fee against a bill by eye. Zero
+        // whenever nothing is owed, which includes every visit opened before
+        // the fee existed.
+        $visit['feeOutstanding'] = Visit::reconstitute($visit)
+            ->feeOutstanding((int) ($bill['paid'] ?? 0));
+
         return [
             'visit'         => $visit,
             'vitals'        => $this->visits->vitalsFor($id),
@@ -161,11 +194,79 @@ final readonly class VisitService implements VisitServiceContract
             'labOrders'     => $labOrders,
             'procedures'    => $this->orders->procedureOrdersFor($id),
             'prescriptions' => $prescriptions,
-            'bill'          => $this->bills->findForVisit($id, $branch),
+            'bill'          => $bill,
             'statusHistory' => $this->visits->statusHistory($id),
             // FR-3.2: "vitals and previous visit history on one screen."
             'history'       => $this->visits->historyFor((string) $visit['patient_id'], $branch, 10),
         ];
+    }
+
+    /**
+     * The doctors this branch can hand a visit to.
+     *
+     * Gated on `visits`/view, NOT on `admin`: the person who needs this list
+     * is the clerk opening the visit, and `AdminService::users()` is the staff
+     * administration screen, which reception rightly cannot reach. Naming the
+     * doctor on a visit is part of opening a visit, so it is `visits` that
+     * decides — the same permission as the form the picker sits on.
+     *
+     * @return list<array{id: string, full_name: string, username: string}>
+     */
+    public function doctors(HospitalContext $context): array
+    {
+        $context->assertCan('visits', AccessLevel::View);
+
+        if ($this->users === null) {
+            return [];
+        }
+
+        return $this->users->listByRole($context->branchFilterFor('visits'), Role::Doctor->value);
+    }
+
+    /**
+     * The consultations this branch charges for, and what each one costs.
+     *
+     * FR-6.4 names them: "registration, general consultation, specialist
+     * consultation, admission and others". They are `hms_services` rows — there
+     * is no second catalogue — and the administrator adds them on the Services
+     * price list, which is where a fee belongs: it has a price history (6.5),
+     * it is snapshotted onto the bill at sale time, and it is already reported
+     * on. A separate consultations table would have been a fifth catalogue with
+     * none of that.
+     *
+     * Gated on `visits`/view and NOT on `admin`, for the reason {@see doctors()}
+     * is: the person who needs this list is the clerk opening the visit, and
+     * `admin` is the owner and the branch administrator only. A cashier or a
+     * triage nurse opening a visit can read nothing from the Services screen,
+     * and asking them to type a fee's uuid is not an answer.
+     *
+     * ACTIVE ONLY. A consultation the hospital has withdrawn is still named on
+     * last month's bills (6.5 deactivates rather than deletes), and must not be
+     * sellable today.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function consultationFees(HospitalContext $context): array
+    {
+        $context->assertCan('visits', AccessLevel::View);
+
+        $found = $this->catalog->search(
+            CatalogKind::Service,
+            $context->branchFilterFor('visits'),
+            ['active_only' => true, 'service_type' => VisitServiceContract::CONSULTATION_SERVICE_TYPE],
+            // Every consultation a branch offers, on one page. A price list of
+            // consultations is a handful of rows — "general", "specialist",
+            // "review", "antenatal" — and a picker that paged would hide the
+            // one at the bottom behind a control the dialog does not draw.
+            200,
+            0,
+        );
+
+        return array_map(static fn(array $row): array => [
+            'id'    => (string) $row['id'],
+            'name'  => (string) $row['name'],
+            'price' => (int) $row['price'],
+        ], $found['data']);
     }
 
     public function open(HospitalContext $context, array $input): array
@@ -195,7 +296,90 @@ final readonly class VisitService implements VisitServiceContract
 
         $serviceIds = $this->uuidList($input, 'service_ids');
 
-        $visitId = $this->work->write($context, 'Opening a visit', function (WriteStamp $stamp) use ($context, $patientId, $type, $firstQueue, $serviceIds, $input): string {
+        // FR-3.8, from the other end. `doctor_id` has always been on the visit
+        // row, but nothing could SET it until a consultation was written: the
+        // first doctor to open the visit claimed it. That answers "who saw the
+        // patient" and not "who is this visit for", and reception needs the
+        // second one — to send a patient to the doctor they came for, and to
+        // let a doctor see their own list before anyone has written anything.
+        //
+        // Both meanings live in the one column, and they do not fight:
+        // `Visit::attendedBy()` is `??=`, so a doctor named here is NOT
+        // overwritten by whoever writes the consultation, and a visit opened
+        // with nobody named still behaves exactly as it did before.
+        //
+        // Validated against the staff list rather than trusted: an id that is
+        // not an active doctor at this branch is a visit queued to nobody.
+        $doctorId = Input::optionalUuid($input, 'doctor_id');
+
+        if ($doctorId !== null) {
+            $doctors = array_column($this->doctors($context), 'id');
+
+            if (!\in_array($doctorId, $doctors, true)) {
+                throw Input::refuse('doctor_id', 'That is not a doctor at this branch.');
+            }
+        }
+
+        // ── THE CONSULTATION, AND WHETHER IT HAS TO BE PAID FOR FIRST ──────
+        //
+        // 4.1 step 1 already charged "the registration or consultation fee if
+        // applicable" through `service_ids`. What that could not say is which
+        // of those lines is the fee AT THE DOOR, and the doctor's gate needs
+        // exactly that — see {@see Visit::feeOutstanding()} for why a bill's
+        // balance cannot answer it.
+        //
+        // So the consultation is picked by itself, from the list this branch
+        // actually charges for, and its price is SNAPSHOTTED onto the visit the
+        // same way `hms_bill_items` snapshots a unit price (5.6): a fee raised
+        // tomorrow must not change what this visit was gated on, and a fee cut
+        // tomorrow must not clear it retrospectively.
+        //
+        // Validated against `consultationFees()` rather than the whole
+        // catalogue, which refuses two different mistakes with one check: a
+        // service id that is not a consultation at all (the admission fee), and
+        // one that was withdrawn from the price list.
+        $consultationId  = Input::optionalUuid($input, 'consultation_service_id');
+        $consultationFee = 0;
+
+        if ($consultationId !== null) {
+            $fees  = $this->consultationFees($context);
+            $index = array_column($fees, 'price', 'id');
+
+            if (!\array_key_exists($consultationId, $index)) {
+                throw Input::refuse(
+                    'consultation_service_id',
+                    'That is not a consultation on this branch\'s price list.',
+                );
+            }
+
+            $consultationFee = (int) $index[$consultationId];
+
+            // Charged on the SAME transaction as the visit, through the same
+            // path as any other fee — so there is no visit without its fee and
+            // no fee without its visit, and the double-click guard in
+            // `chargeServiceLines()` covers it too. Merged rather than charged
+            // separately so that naming the consultation in `service_ids` as
+            // well cannot bill it twice.
+            $serviceIds = array_values(array_unique([...$serviceIds, $consultationId]));
+        }
+
+        // THE TICK, AND WHY ITS DEFAULT IS "YES". Reception decides, because
+        // reception is who knows: a staff member's review, a follow-up inside
+        // the free window and an NGO-funded clinic day are all consultations
+        // that are seen without money changing hands, and none of them is
+        // visible from the catalogue row.
+        //
+        // The default is true because forgetting the tick in the two cases
+        // fails very differently. Defaulting it OFF means a clerk who forgets
+        // lets every patient through free, silently, and the hospital finds out
+        // in the month-end report. Defaulting it ON means a clerk who forgets
+        // sends a patient who should not have paid to the cashier, who is
+        // standing there and can say so. `Visit::open()` then drops the flag
+        // when the fee is zero, so a free consultation is never "awaiting" a
+        // payment that could not exist.
+        $feeRequired = Input::bool($input, 'fee_required', default: true);
+
+        $visitId = $this->work->write($context, 'Opening a visit', function (WriteStamp $stamp) use ($context, $patientId, $type, $firstQueue, $serviceIds, $doctorId, $consultationId, $consultationFee, $feeRequired, $input): string {
             $id    = Uuid::v4()->value;
             $visit = Visit::open(
                 id:          Uuid::from($id),
@@ -208,9 +392,16 @@ final readonly class VisitService implements VisitServiceContract
                 patientId:   Uuid::from($patientId),
                 type:        $type,
                 at:          $stamp->instant(),
+                consultationServiceId: $consultationId,
+                consultationFee:       $consultationFee,
+                feeRequired:           $feeRequired,
             );
 
             $visit->moveTo($firstQueue, $context->userId, $context->roles, $stamp->instant(), 'Registered at reception');
+
+            if ($doctorId !== null) {
+                $visit->attendedBy($doctorId);
+            }
 
             $row = $visit->toRow();
             $row['complaint'] = Input::optionalString($input, 'complaint', 255);
@@ -256,6 +447,20 @@ final readonly class VisitService implements VisitServiceContract
         $row    = $this->requireVisit($context, $id);
         $target = VisitStatus::parse(Input::string($input, 'status', 24));
         $note   = Input::optionalString($input, 'note', 255) ?? '';
+
+        // THE GATE, on the other door into the consultation. `saveConsultation()`
+        // is how a doctor normally opens a visit, and it is guarded there — but
+        // the status can also be moved by hand (4.2 lets a receptionist step
+        // outside the normal path), and a visit parked on `in_consultation`
+        // while the fee is unpaid is the same patient in the same chair with a
+        // status that says the gate was passed.
+        //
+        // Only this one target. Moving an unpaid visit onward to the CASHIER is
+        // the whole point of the queue, and gating `waiting_payment` would trap
+        // the visit where it stands.
+        if ($target === VisitStatus::InConsultation) {
+            $this->assertFeeCleared($context, Visit::reconstitute($row), $id);
+        }
 
         $this->work->write($context, 'Moving a visit', function (WriteStamp $stamp) use ($context, $id, $row, $target, $note): void {
             // Reconstituted and moved through the entity, not by writing the
@@ -407,6 +612,11 @@ final readonly class VisitService implements VisitServiceContract
         $row   = $this->requireVisit($context, $visitId);
         $visit = Visit::reconstitute($row);
         $visit->assertOpen('A consultation');
+
+        // THE GATE. Before the entity is touched and before the transaction is
+        // opened, so an unpaid visit is refused having written nothing — not
+        // even the consultation row that would have claimed the doctor's name.
+        $this->assertFeeCleared($context, $visit, $visitId);
 
         $fields = [
             'complaints'  => Input::optionalString($input, 'complaints', 4000),
@@ -743,6 +953,36 @@ final readonly class VisitService implements VisitServiceContract
         });
 
         return $this->show($context, $visitId);
+    }
+
+    /**
+     * Refuse to open a consultation that has not been paid for.
+     *
+     * The rule itself is {@see Visit::assertConsultationFeeCleared()} — in the
+     * entity, with "a finished visit cannot be reopened", because it is a fact
+     * about a visit and not a policy of this service. What lives here is the
+     * one thing the entity cannot know: how much the cashier has taken.
+     *
+     * READ WITH THE `visits` FILTER, not `billing`. A doctor holds nothing at
+     * all on `billing` (the matrix is blank for the role), so a billing-scoped
+     * read would hand back null for the very bill the gate is about and the
+     * fee would read as unpaid for every doctor in the building. The bill is
+     * being read here as part of the visit — the same way {@see show()} reads
+     * it — not as a billing screen, and the only field taken off it is `paid`.
+     *
+     * A VOIDED BILL reads as null and therefore as nothing paid, which is
+     * correct: voiding a bill (6.6) unwinds the charge, so there is no longer a
+     * settled consultation fee behind it.
+     */
+    private function assertFeeCleared(HospitalContext $context, Visit $visit, string $visitId): void
+    {
+        if (!$visit->feeRequired()) {
+            return;
+        }
+
+        $bill = $this->bills->findForVisit($visitId, $context->branchFilterFor('visits'));
+
+        $visit->assertConsultationFeeCleared((int) ($bill['paid'] ?? 0));
     }
 
     /**

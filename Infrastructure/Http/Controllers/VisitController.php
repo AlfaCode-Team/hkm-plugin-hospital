@@ -47,6 +47,16 @@ final class VisitController
         return Response::json($this->visits->queueCounts(HospitalContext::fromRequest($request)));
     }
 
+    public function doctors(Request $request): Response
+    {
+        return Response::json($this->visits->doctors(HospitalContext::fromRequest($request)));
+    }
+
+    public function consultationFees(Request $request): Response
+    {
+        return Response::json($this->visits->consultationFees(HospitalContext::fromRequest($request)));
+    }
+
     public function recordVitals(Request $request, string $id): Response
     {
         return Response::json($this->visits->recordVitals(HospitalContext::fromRequest($request), $id, $request->all()), 201);

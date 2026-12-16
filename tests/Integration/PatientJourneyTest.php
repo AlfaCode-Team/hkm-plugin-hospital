@@ -344,6 +344,357 @@ final class PatientJourneyTest extends TestCase
         self::assertSame('waiting_triage', $visit['visit']['status']);
     }
 
+    public function test_reception_can_name_the_doctor_a_visit_is_for(): void
+    {
+        // FR-3.8 from the reception end. Until this, `doctor_id` could only be
+        // set by writing a consultation — so a patient who came to see one
+        // named doctor was queued to nobody, and that doctor could not see
+        // their own list until they had already started work.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $doctors = $this->hms->visits()->doctors($this->cashier);
+
+        // The CASHIER can read the list: the picker sits on the form they
+        // fill in, so it is gated on `visits` and not on `admin`.
+        self::assertSame([$this->doctor->userId], array_column($doctors, 'id'));
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id' => $patient['id'],
+            'type'       => 'opd',
+            'doctor_id'  => $this->doctor->userId,
+        ]);
+
+        self::assertSame($this->doctor->userId, $visit['visit']['doctor_id']);
+    }
+
+    public function test_a_named_doctor_is_not_overwritten_by_whoever_consults(): void
+    {
+        // `Visit::attendedBy()` is `??=`, and that is what lets one column
+        // carry both meanings: reception names who the visit is FOR, and when
+        // nobody was named the first doctor to write the consultation claims
+        // it. A second doctor stepping in does not rewrite the assignment.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+        $other   = $this->hms->user('wasswa', [Role::Doctor]);
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'  => $patient['id'],
+            'type'        => 'walk_in',
+            'skip_triage' => true,
+            'doctor_id'   => $this->doctor->userId,
+        ])['visit'];
+
+        $this->hms->visits()->saveConsultation($other, $visit['id'], ['diagnosis' => 'Malaria']);
+
+        self::assertSame(
+            $this->doctor->userId,
+            $this->hms->visits()->show($this->cashier, $visit['id'])['visit']['doctor_id'],
+        );
+    }
+
+    public function test_a_visit_cannot_be_assigned_to_somebody_who_is_not_a_doctor(): void
+    {
+        // An id that is not an active doctor at this branch is a visit queued
+        // to nobody, which is worse than no assignment at all.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $this->expectExceptionMessage('That is not a doctor at this branch.');
+
+        $this->hms->visits()->open($this->cashier, [
+            'patient_id' => $patient['id'],
+            'type'       => 'opd',
+            'doctor_id'  => $this->cashier->userId,
+        ]);
+    }
+
+    // ────────────────────────────── the consultation fee, and the gate ──
+
+    public function test_reception_is_offered_the_consultations_this_branch_charges_for(): void
+    {
+        // The picker on the visit form. Gated on `visits`/view and not on
+        // `admin`, so the CASHIER filling the form can read it — the Services
+        // price list it comes from is the administrator's screen and reception
+        // cannot open it at all.
+        $fees = $this->hms->visits()->consultationFees($this->cashier);
+
+        self::assertSame(
+            [['id' => $this->catalogue['Consultation'], 'name' => 'Consultation', 'price' => 20_000]],
+            $fees,
+        );
+    }
+
+    public function test_the_picker_offers_consultations_and_not_the_other_fees(): void
+    {
+        // FR-6.4 puts registration, consultation and admission fees in ONE
+        // catalogue, separated only by a free `service_type` label. A picker
+        // that offered all of them would invite a clerk to gate a visit on the
+        // admission fee.
+        $this->hms->catalog()->create($this->admin, CatalogKind::Service, [
+            'name'         => 'Registration',
+            'service_type' => 'registration',
+            'price'        => 5_000,
+        ]);
+
+        self::assertSame(
+            ['Consultation'],
+            array_column($this->hms->visits()->consultationFees($this->cashier), 'name'),
+        );
+    }
+
+    public function test_a_withdrawn_consultation_is_no_longer_offered(): void
+    {
+        // 6.5 deactivates rather than deletes, because the fee is still named
+        // on last month's bills. It must not be sellable today.
+        $this->hms->catalog()->setActive(
+            $this->admin,
+            CatalogKind::Service,
+            $this->catalogue['Consultation'],
+            false,
+        );
+
+        self::assertSame([], $this->hms->visits()->consultationFees($this->cashier));
+    }
+
+    public function test_opening_a_visit_for_a_consultation_charges_and_records_the_fee(): void
+    {
+        $visit = $this->openFeeVisit();
+
+        // SNAPSHOTTED on the visit, not looked up: raising the fee tomorrow
+        // must not change what this visit was gated on.
+        self::assertSame($this->catalogue['Consultation'], $visit['visit']['consultation_service_id']);
+        self::assertSame(20_000, $visit['visit']['consultation_fee']);
+        self::assertTrue($visit['visit']['fee_required']);
+        self::assertSame(20_000, $visit['visit']['feeOutstanding']);
+
+        // And on the bill, in the same transaction as the visit — 4.1 step 1.
+        self::assertSame(20_000, (int) $visit['bill']['balance']);
+    }
+
+    public function test_a_doctor_cannot_open_a_visit_whose_consultation_fee_is_unpaid(): void
+    {
+        $visit = $this->openFeeVisit();
+
+        $this->expectExceptionMessage('The consultation fee on this visit has not been cleared.');
+
+        $this->hms->visits()->saveConsultation($this->doctor, (string) $visit['visit']['id'], [
+            'diagnosis' => 'Malaria',
+        ]);
+    }
+
+    public function test_the_doctor_opens_the_visit_once_the_cashier_has_been_paid(): void
+    {
+        $visit   = $this->openFeeVisit();
+        $visitId = (string) $visit['visit']['id'];
+
+        // Cash is counted per shift (FR-9.2), so the till has to be open
+        // before it can take the fee.
+        $till = $this->openShift($this->cashier, 50_000);
+
+        $this->hms->billing()->pay($till, (string) $visit['bill']['id'], ['amount' => 20_000]);
+
+        $after = $this->hms->visits()->saveConsultation($this->doctor, $visitId, ['diagnosis' => 'Malaria']);
+
+        self::assertSame('in_consultation', (string) $after['visit']['status']);
+        self::assertSame(0, $after['visit']['feeOutstanding']);
+    }
+
+    public function test_a_part_payment_does_not_open_the_door(): void
+    {
+        // The gate is the WHOLE fee. Half of it buys half a consultation,
+        // which is not a thing a hospital sells.
+        $visit = $this->openFeeVisit();
+
+        $till = $this->openShift($this->cashier, 50_000);
+
+        $this->hms->billing()->pay($till, (string) $visit['bill']['id'], ['amount' => 12_000]);
+
+        $this->expectExceptionMessage('8,000 of 20,000 is still owed');
+
+        $this->hms->visits()->saveConsultation($this->doctor, (string) $visit['visit']['id'], [
+            'diagnosis' => 'Malaria',
+        ]);
+    }
+
+    public function test_reception_can_open_a_visit_whose_consultation_is_free_of_charge(): void
+    {
+        // The case the tick exists for: a staff review, a follow-up inside the
+        // free window, an NGO clinic day. Reception knows; the catalogue does
+        // not. The fee is still CHARGED and still owed on the bill — what is
+        // waived is the gate, not the money.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'walk_in',
+            'skip_triage'             => true,
+            'consultation_service_id' => $this->catalogue['Consultation'],
+            'fee_required'            => false,
+        ]);
+
+        self::assertFalse($visit['visit']['fee_required']);
+        self::assertSame(0, $visit['visit']['feeOutstanding']);
+
+        $after = $this->hms->visits()->saveConsultation(
+            $this->doctor,
+            (string) $visit['visit']['id'],
+            ['diagnosis' => 'Malaria'],
+        );
+
+        self::assertSame('in_consultation', (string) $after['visit']['status']);
+    }
+
+    public function test_a_consultation_that_costs_nothing_is_never_gated(): void
+    {
+        // A fee of zero cannot be cleared by any payment, so a visit that
+        // claimed to be waiting for one would stop a doctor for ever. The
+        // entity drops the flag rather than trusting the tick.
+        $free = (string) $this->hms->catalog()->create($this->admin, CatalogKind::Service, [
+            'name'         => 'Free review',
+            'service_type' => 'consultation',
+            'price'        => 0,
+        ])['id'];
+
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'walk_in',
+            'skip_triage'             => true,
+            'consultation_service_id' => $free,
+            'fee_required'            => true,
+        ]);
+
+        self::assertFalse($visit['visit']['fee_required']);
+
+        $after = $this->hms->visits()->saveConsultation(
+            $this->doctor,
+            (string) $visit['visit']['id'],
+            ['diagnosis' => 'Malaria'],
+        );
+
+        self::assertSame('in_consultation', (string) $after['visit']['status']);
+    }
+
+    public function test_the_fee_is_required_unless_reception_says_otherwise(): void
+    {
+        // The default is YES. Forgetting the tick has to fail towards the
+        // cashier, who is standing there, and not towards a month-end report.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'opd',
+            'consultation_service_id' => $this->catalogue['Consultation'],
+        ]);
+
+        self::assertTrue($visit['visit']['fee_required']);
+    }
+
+    public function test_an_unpaid_visit_cannot_be_moved_into_consultation_by_hand(): void
+    {
+        // The other door. 4.2 lets a receptionist step outside the normal path,
+        // and a visit parked on `in_consultation` with the fee unpaid is the
+        // same patient in the same chair behind a status that says otherwise.
+        $visit = $this->openFeeVisit();
+
+        $this->expectExceptionMessage('The consultation fee on this visit has not been cleared.');
+
+        $this->hms->visits()->moveTo($this->cashier, (string) $visit['visit']['id'], [
+            'status' => 'in_consultation',
+        ]);
+    }
+
+    public function test_an_unpaid_visit_can_still_be_sent_to_the_cashier(): void
+    {
+        // Gating the payment queue would trap the visit where it stands: the
+        // only way out of an unpaid consultation is the till.
+        $visit = $this->openFeeVisit();
+
+        $moved = $this->hms->visits()->moveTo($this->cashier, (string) $visit['visit']['id'], [
+            'status' => 'waiting_payment',
+        ]);
+
+        self::assertSame('waiting_payment', (string) $moved['visit']['status']);
+    }
+
+    public function test_the_doctors_queue_says_which_visits_are_waiting_on_the_cashier(): void
+    {
+        // So a doctor reading a queue of thirty is not told thirty times by a
+        // refusal. Computed through the entity, so the badge and the gate
+        // cannot disagree.
+        $blocked = $this->openFeeVisit(name: 'Sarah Nabirye');
+        $paid    = $this->openFeeVisit(name: 'Peter Okello');
+
+        $till = $this->openShift($this->cashier, 50_000);
+
+        $this->hms->billing()->pay($till, (string) $paid['bill']['id'], ['amount' => 20_000]);
+
+        $queue = [];
+
+        foreach ($this->hms->visits()->queue($this->doctor, 'doctor') as $row) {
+            $queue[(string) $row['visit_no']] = $row['feeOutstanding'];
+        }
+
+        self::assertSame(20_000, $queue[(string) $blocked['visit']['visit_no']]);
+        self::assertSame(0, $queue[(string) $paid['visit']['visit_no']]);
+    }
+
+    public function test_a_visit_cannot_be_gated_on_a_fee_that_is_not_a_consultation(): void
+    {
+        // A service id that is not on the consultation list is either the
+        // admission fee or a withdrawn row. Both are refused by the one check.
+        $registration = (string) $this->hms->catalog()->create($this->admin, CatalogKind::Service, [
+            'name'         => 'Registration',
+            'service_type' => 'registration',
+            'price'        => 5_000,
+        ])['id'];
+
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $this->expectExceptionMessage('That is not a consultation on this branch\'s price list.');
+
+        $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'opd',
+            'consultation_service_id' => $registration,
+        ]);
+    }
+
+    public function test_naming_the_consultation_twice_charges_it_once(): void
+    {
+        // `service_ids` has always been able to charge the fee, and the picker
+        // now names it too. The merge means a clerk who does both is billed
+        // once — the idempotency key in `chargeServiceLines()` is the visit and
+        // the service, so the second line is the same line.
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => 'Sarah Nabirye'])['patient'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'opd',
+            'consultation_service_id' => $this->catalogue['Consultation'],
+            'service_ids'             => [$this->catalogue['Consultation']],
+        ]);
+
+        self::assertSame(20_000, (int) $visit['bill']['total']);
+    }
+
+    /**
+     * A visit opened for the seeded 20,000 consultation, with the fee required.
+     *
+     * @return array<string, mixed>  the `show()` bundle, so the bill is to hand
+     */
+    private function openFeeVisit(string $name = 'Sarah Nabirye'): array
+    {
+        $patient = $this->hms->patients()->register($this->cashier, ['full_name' => $name])['patient'];
+
+        return $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient['id'],
+            'type'                    => 'walk_in',
+            // Straight to the doctor's queue, which is where the gate is.
+            'skip_triage'             => true,
+            'consultation_service_id' => $this->catalogue['Consultation'],
+        ]);
+    }
+
     public function test_registering_the_same_person_twice_warns_but_does_not_refuse(): void
     {
         // FR-1.3. Both registrations succeed; the desk is told.

@@ -19,6 +19,22 @@ use Plugins\Hospital\Domain\ValueObjects\VisitStatus;
  */
 final class VisitRepository extends HospitalRepository
 {
+    /**
+     * The visit columns that are not strings.
+     *
+     * `fee_required` is a SQL boolean, which arrives as the string 'f' from
+     * PostgreSQL and as 0/1 from the other three — see {@see SqlDialect::bool()}
+     * for why `(bool) 'f'` being true is not a theoretical problem. Reading it
+     * raw would gate every visit on a PostgreSQL deployment, including the ones
+     * opened for a free consultation.
+     *
+     * @var list<string>
+     */
+    private const array BOOLEANS = ['fee_required'];
+
+    /** @var list<string> */
+    private const array INTEGERS = ['consultation_fee'];
+
     protected function table(): string
     {
         return 'hms_visits';
@@ -35,7 +51,7 @@ final class VisitRepository extends HospitalRepository
                 $params + ['id' => $id],
             );
 
-            return $row === null ? null : self::normalise($row);
+            return $row === null ? null : self::normalise($row, self::BOOLEANS, self::INTEGERS);
         });
     }
 
@@ -58,7 +74,7 @@ final class VisitRepository extends HospitalRepository
                 $params + ['id' => $id],
             );
 
-            return $row === null ? null : self::normalise($row, [], ['age_years']);
+            return $row === null ? null : self::normalise($row, self::BOOLEANS, [...self::INTEGERS, 'age_years']);
         });
     }
 
@@ -78,7 +94,14 @@ final class VisitRepository extends HospitalRepository
             [$where, $params] = $this->liveIn($branchId, 'v');
 
             $rows = $this->db->query(
+                // The fee columns ride along on rows this index already found:
+                // a doctor reading a queue of thirty needs to see which of them
+                // are waiting on the cashier BEFORE opening one, and the
+                // alternative was thirty refusals. What is still OWED is worked
+                // out in the service, which reads the payments for the whole
+                // page in one go — see `VisitService::queue()`.
                 'SELECT v.id, v.visit_no, v.type, v.status, v.doctor_id, v.complaint, v.created_at,'
+                . ' v.consultation_service_id, v.consultation_fee, v.fee_required,'
                 . ' p.id AS patient_id, p.patient_no, p.full_name AS patient_name, p.sex, p.dob, p.age_years'
                 . ' FROM hms_visits v'
                 . ' INNER JOIN hms_patients p ON p.id = v.patient_id'
@@ -87,7 +110,7 @@ final class VisitRepository extends HospitalRepository
                 $params + ['status' => $status->value],
             );
 
-            return self::normaliseAll($rows, [], ['age_years']);
+            return self::normaliseAll($rows, self::BOOLEANS, [...self::INTEGERS, 'age_years']);
         });
     }
 
@@ -160,7 +183,7 @@ final class VisitRepository extends HospitalRepository
             );
 
             return [
-                'data'  => self::normaliseAll($rows, [], ['age_years']),
+                'data'  => self::normaliseAll($rows, self::BOOLEANS, [...self::INTEGERS, 'age_years']),
                 'total' => (int) ($total['total'] ?? 0),
             ];
         });

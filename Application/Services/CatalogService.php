@@ -56,6 +56,12 @@ final readonly class CatalogService implements CatalogServiceContract
             [
                 'q'           => (string) ($filters['q'] ?? ''),
                 'category'    => (string) ($filters['category'] ?? ''),
+                // Services only; the repository ignores it for the other three.
+                // FR-6.4 makes this a free label, so it is passed through
+                // rather than validated against a set — a hospital that calls
+                // its consultations something else must still be able to find
+                // them.
+                'service_type' => (string) ($filters['service_type'] ?? ''),
                 // The default is ACTIVE ONLY, because every clinical screen
                 // picking from a catalogue wants what the hospital currently
                 // offers. The admin screen asks for everything explicitly.

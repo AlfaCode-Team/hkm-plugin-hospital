@@ -19,6 +19,19 @@ use Plugins\Hospital\Application\Context\HospitalContext;
 interface VisitServiceContract
 {
     /**
+     * The `hms_services.service_type` that marks a price-list row as a
+     * consultation, and therefore as something {@see consultationFees()} offers
+     * and {@see open()} will accept.
+     *
+     * Declared here rather than in the service because three places have to
+     * agree on the spelling: the picker that reads the list, the form on which
+     * an administrator adds a consultation, and the validation that refuses a
+     * service that is not one. FR-6.4 leaves `service_type` a free label, so
+     * nothing in the schema can hold them together.
+     */
+    public const string CONSULTATION_SERVICE_TYPE = 'consultation';
+
+    /**
      * A department's live queue, oldest first (FR-2.1, FR-3.1, FR-4.1).
      *
      * @param  string $queue  triage | doctor | lab | payment | pharmacy
@@ -49,10 +62,43 @@ interface VisitServiceContract
      * Charges the registration or consultation fee when one is named (4.1 step
      * 1: "Charge the registration or consultation fee if applicable").
      *
-     * @param  array<string, mixed> $input  patient_id, type, complaint, service_ids[], skip_triage
+     * `doctor_id` is OPTIONAL and names the doctor the visit is for. Left
+     * out, the visit behaves exactly as it always has: the first doctor to
+     * write the consultation claims it.
+     *
+     * `consultation_service_id` is OPTIONAL and names the consultation from
+     * {@see consultationFees()} this visit is for. Given, its price is charged
+     * to the visit's bill in the same transaction and SNAPSHOTTED onto the
+     * visit, and `fee_required` — which DEFAULTS TO TRUE — decides whether a
+     * doctor may open the visit before it is settled. A free consultation (a
+     * price of zero) is never gated, whatever the tick says.
+     *
+     * @param  array<string, mixed> $input  patient_id, type, complaint, service_ids[], skip_triage, doctor_id, consultation_service_id, fee_required
      * @return array<string, mixed>
      */
     public function open(HospitalContext $context, array $input): array;
+
+    /**
+     * The doctors at this branch a visit can be handed to.
+     *
+     * Gated on `visits`/view rather than `admin`, because the person who needs
+     * it is the clerk opening the visit. Active accounts only — a visit
+     * assigned to somebody who cannot sign in is a visit nobody is coming for.
+     *
+     * @return list<array{id: string, full_name: string, username: string}>
+     */
+    public function doctors(HospitalContext $context): array;
+
+    /**
+     * The consultations this branch charges for, with their current prices.
+     *
+     * Gated on `visits`/view rather than `admin`, for the same reason
+     * {@see doctors()} is: reception fills the form and cannot read the
+     * Services price list. Active rows only.
+     *
+     * @return list<array{id: string, name: string, price: int}>
+     */
+    public function consultationFees(HospitalContext $context): array;
 
     /**
      * Move a visit to another queue (4.2).

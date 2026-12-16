@@ -52,6 +52,24 @@ final class CatalogRepository extends HospitalRepository
                 $params['category'] = $filters['category'];
             }
 
+            // FR-6.4's `service_type` — "registration, general consultation,
+            // specialist consultation, admission and others". Matched exactly
+            // but case-folded on BOTH sides, for the reason
+            // {@see SqlDialect::like()} folds: the column is a free label an
+            // administrator typed, and PostgreSQL's `=` is the one comparison of
+            // the four drivers that would not find `Consultation` when asked
+            // for `consultation`. LOWER() on the column costs an index it never
+            // had — the catalogue is indexed on `(branch_id, is_active)` — and
+            // a price list is tens of rows.
+            //
+            // The caller that needs this is the consultation-fee picker:
+            // reception must be offered the consultations, and not the
+            // admission fee and the registration fee alongside them.
+            if ($kind === CatalogKind::Service && ($filters['service_type'] ?? '') !== '') {
+                $where .= ' AND LOWER(service_type) = :service_type';
+                $params['service_type'] = strtolower(trim((string) $filters['service_type']));
+            }
+
             $total = $this->db->queryOne('SELECT COUNT(*) AS total FROM ' . $table . ' WHERE ' . $where, $params);
 
             $rows = $this->db->query(

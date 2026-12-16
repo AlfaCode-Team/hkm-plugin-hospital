@@ -84,6 +84,54 @@ final class BillingRepository extends HospitalRepository
         });
     }
 
+    /**
+     * How much has been taken on each of these visits' bills.
+     *
+     * ONE QUERY FOR A WHOLE QUEUE. The doctor's queue shows which visits are
+     * still waiting on the cashier, and the obvious way to get that — asking
+     * {@see findForVisit()} per row — is thirty queries on a screen that
+     * refreshes on a timer on four machines all day.
+     *
+     * Keyed by VISIT id, not bill id, because that is what the caller holds.
+     * Visits with no bill are absent rather than zero: "no bill at all" and
+     * "a bill with nothing paid on it" are the same answer to the only question
+     * being asked here, and the caller reads a missing key as nothing paid.
+     *
+     * A voided bill does not count, exactly as in {@see findForVisit()} —
+     * voiding unwinds the charge, so there is no settled fee behind it. Summed
+     * rather than taken from one row, so the edge case that `findForVisit()`
+     * resolves with `ORDER BY … LIMIT 1` cannot silently drop money here.
+     *
+     * @param  list<string> $visitIds
+     * @return array<string, int>  visit id => amount paid, in minor units
+     */
+    public function paidForVisits(array $visitIds, ?string $branchId): array
+    {
+        if ($visitIds === []) {
+            return [];
+        }
+
+        return $this->guard('read what visits have paid', function () use ($visitIds, $branchId): array {
+            [$where, $params]   = $this->liveIn($branchId);
+            [$names, $idParams] = self::inClause('visit', array_values(array_unique($visitIds)));
+
+            $rows = $this->db->query(
+                'SELECT visit_id, SUM(paid) AS paid FROM hms_bills'
+                . ' WHERE ' . $where . ' AND visit_id IN (' . $names . ')'
+                . ' GROUP BY visit_id',
+                $params + $idParams,
+            );
+
+            $paid = [];
+
+            foreach ($rows as $row) {
+                $paid[(string) $row['visit_id']] = (int) $row['paid'];
+            }
+
+            return $paid;
+        });
+    }
+
     /** @return array<string, mixed>|null */
     public function findByNumber(string $billNo, ?string $branchId): ?array
     {

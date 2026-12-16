@@ -173,6 +173,24 @@
                 },
                 {
                     "method": "GET",
+                    "path": "/visits/doctors",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@doctors",
+                    "name": "hms.visits.doctors",
+                    "filters": [
+                        "hms.can:visits,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/visits/consultation-fees",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@consultationFees",
+                    "name": "hms.visits.consultation_fees",
+                    "filters": [
+                        "hms.can:visits,view"
+                    ]
+                },
+                {
+                    "method": "GET",
                     "path": "/visits/queues/{queue:alpha}",
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@queue",
                     "name": "hms.visits.queue",
