@@ -39,6 +39,16 @@ final readonly class UnitOfWork
         private TransactionManager $transaction,
         private SequenceRepository $sequences,
         private ClockPort $clock,
+
+        /**
+         * The request's write ledger, when one is bound.
+         *
+         * NULLABLE BECAUSE A WRITE DOES NOT DEPEND ON BEING COUNTED. A worker
+         * job, a CLI command and a test that builds this class by hand all write
+         * legitimately with nothing watching, and none of them should have to
+         * construct a ledger to be allowed to. See {@see WriteLedger}.
+         */
+        private ?WriteLedger $ledger = null,
     ) {
     }
 
@@ -69,6 +79,12 @@ final readonly class UnitOfWork
             $result = $work($stamp);
 
             $this->transaction->commit();
+
+            // AFTER THE COMMIT, NEVER BEFORE THE BODY. A rolled-back act changed
+            // nothing, and marking it earlier would have the fallback write a
+            // "something happened here" line for a transaction that did not
+            // happen — a false entry in the one table that must not hold any.
+            $this->ledger?->noteWrite($what, $context);
 
             return $result;
         } catch (\Throwable $e) {

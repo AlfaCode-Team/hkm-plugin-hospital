@@ -44,6 +44,14 @@ final readonly class AuditTrail
     public function __construct(
         private AuditRepository $audit,
         private UnitOfWork $work,
+
+        /**
+         * The request's write ledger, when one is bound. Marked once a line is
+         * actually in the table, so that a request which explained itself does not
+         * also collect a fallback line. Nullable for the same reason as
+         * {@see UnitOfWork}'s: logging must not depend on being counted.
+         */
+        private ?WriteLedger $ledger = null,
     ) {
     }
 
@@ -79,6 +87,12 @@ final readonly class AuditTrail
                     $details, $ip, $now, $stamp->rev,
                 );
             });
+
+            // THE REQUEST IS NOW EXPLAINED. Only once the line is in the table:
+            // marked before the write, the swallowed failure below would leave the
+            // request recorded as audited and the fallback would not fire — turning
+            // a deliberately swallowed failure into a silent one.
+            $this->ledger?->noteAudit();
         } catch (\Throwable) {
             // See the class note. The log never breaks the hospital.
         }

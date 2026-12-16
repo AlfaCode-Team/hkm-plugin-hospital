@@ -20,6 +20,7 @@ use Plugins\Hospital\API\Contracts\AccountingServiceContract;
 use Plugins\Hospital\API\Contracts\AdminServiceContract;
 use Plugins\Hospital\API\Contracts\ApprovalServiceContract;
 use Plugins\Hospital\API\Contracts\AssetServiceContract;
+use Plugins\Hospital\API\Contracts\AuditFallbackContract;
 use Plugins\Hospital\API\Contracts\AuthServiceContract;
 use Plugins\Hospital\API\Contracts\BillingServiceContract;
 use Plugins\Hospital\API\Contracts\BloodBankServiceContract;
@@ -76,12 +77,15 @@ use Plugins\Hospital\Application\Services\StockService;
 use Plugins\Hospital\Application\Services\SyncService;
 use Plugins\Hospital\Application\Services\TheatreService;
 use Plugins\Hospital\Application\Services\VisitService;
+use Plugins\Hospital\Application\Support\AuditFallback;
 use Plugins\Hospital\Application\Support\AuditTrail;
 use Plugins\Hospital\Application\Support\Dhis2Figures;
 use Plugins\Hospital\Application\Support\UnitOfWork;
+use Plugins\Hospital\Application\Support\WriteLedger;
 use Plugins\Hospital\Infrastructure\Gateways\Dhis2Gateway;
 use Plugins\Hospital\Infrastructure\Gateways\MobileMoneyGateway;
 use Plugins\Hospital\Infrastructure\Http\Controllers;
+use Plugins\Hospital\Infrastructure\Http\Stages\AuditFallbackStage;
 use Plugins\Hospital\Infrastructure\Http\Stages\AuthenticateStage;
 use Plugins\Hospital\Infrastructure\Http\Stages\AuthoriseStage;
 use Plugins\Hospital\Infrastructure\Http\Stages\MomoCallbackStage;
@@ -177,6 +181,9 @@ final class Provider implements ModuleContract
     public function exposes(): array
     {
         return [
+            // Published so AuditFallbackStage, which runs in the kernel's scope,
+            // can ask one question per request without reaching into this module.
+            AuditFallbackContract::class,
             AuthServiceContract::class,
             // Published beside AuthServiceContract because it is the other half
             // of the same story: AuthService verifies a password somebody has,
@@ -234,6 +241,14 @@ final class Provider implements ModuleContract
         $http->filter('hms.auth', AuthenticateStage::class);
         $http->filter('hms.can', AuthoriseStage::class);
         $http->filter('hms.sync-key', SyncKeyStage::class);
+
+        // THE ONE THAT RUNS ON EVERY ROUTE IN THIS MODULE. Declared module-wide in
+        // module.json's `routeFilters`, so there is no route it can be forgotten
+        // on — which is the whole point, since what it guards against is somebody
+        // forgetting. A filter and NOT also a global hook, for the reason above:
+        // wired through both, the kernel runs it twice and a request that wrote
+        // once would collect two fallback lines.
+        $http->filter('hms.audit', AuditFallbackStage::class);
 
         // The provider's callback. NOT behind `hms.auth` — the caller is MTN or
         // Airtel and has no session — so the token in the path is the whole of
@@ -306,6 +321,14 @@ final class Provider implements ModuleContract
 
     private function registerSupport(ModuleContainer $container): void
     {
+        // ONE PER REQUEST, SHARED BY THE WRITE PATH AND THE LOG. Both UnitOfWork
+        // and AuditTrail take it, and the container hands the same instance to
+        // each, which is what lets "something was written" and "it was explained"
+        // be two facts about one request. See WriteLedger for why it is an object
+        // rather than a static: a static would attribute one clerk's change to
+        // whichever request arrived next in the worker.
+        $container->bindInternal(WriteLedger::class, static fn(): WriteLedger => new WriteLedger());
+
         $container->bindInternal(
             UnitOfWork::class,
             static fn($c): UnitOfWork => new UnitOfWork(
@@ -319,6 +342,7 @@ final class Provider implements ModuleContract
                 // the client PC." An injected clock is also what makes the
                 // night-shift boundary testable without waiting until 20:00.
                 clock:       $c->has(ClockPort::class) ? $c->make(ClockPort::class) : new SystemClock(),
+                ledger:      $c->make(WriteLedger::class),
             ),
         );
 
@@ -328,8 +352,22 @@ final class Provider implements ModuleContract
         $container->bindInternal(
             AuditTrail::class,
             static fn($c): AuditTrail => new AuditTrail(
-                audit: $c->make(AuditRepository::class),
-                work:  $c->make(UnitOfWork::class),
+                audit:  $c->make(AuditRepository::class),
+                work:   $c->make(UnitOfWork::class),
+                ledger: $c->make(WriteLedger::class),
+            ),
+        );
+
+        // THE ONE PIECE OF THIS MODULE A PIPELINE STAGE MAY HOLD. bind(), not
+        // bindInternal(): AuditFallbackStage runs in the kernel's scope, and the
+        // kernel refuses an internal binding from there in as many words. The
+        // ledger and the trail behind this stay internal; one method crosses out.
+        $container->bind(
+            AuditFallbackContract::class,
+            static fn($c): AuditFallback => new AuditFallback(
+                ledger: $c->make(WriteLedger::class),
+                audit:  $c->make(AuditTrail::class),
+                work:   $c->make(UnitOfWork::class),
             ),
         );
 
@@ -404,6 +442,11 @@ final class Provider implements ModuleContract
             // Prescribing WARNS about allergies. Optional: a deployment
             // without the clinical tables prescribes exactly as v1 did.
             clinical:           $c->make(ClinicalServiceContract::class),
+            // Naming the doctor a visit is FOR. The repository rather than
+            // AdminServiceContract, because that service gates on `admin` and
+            // the person who needs this list is reception — see
+            // VisitService::doctors() for why `visits` is the right gate.
+            users:              $c->make(UserRepository::class),
         ));
 
         $container->bind(LabServiceContract::class, static fn($c): LabService => new LabService(

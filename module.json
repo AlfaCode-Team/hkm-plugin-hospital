@@ -8,6 +8,7 @@
         "database.management"
     ],
     "exposes": [
+        "Plugins\\Hospital\\API\\Contracts\\AuditFallbackContract",
         "Plugins\\Hospital\\API\\Contracts\\AuthServiceContract",
         "Plugins\\Hospital\\API\\Contracts\\PasswordSetupContract",
         "Plugins\\Hospital\\API\\Contracts\\PatientServiceContract",
@@ -40,6 +41,7 @@
         "Plugins\\Hospital\\API\\Contracts\\Dhis2ServiceContract"
     ],
     "routePrefix": "/api/hms",
+    "routeFilters": ["hms.audit"],
     "routes": [
         {
             "method": "POST",
