@@ -93,6 +93,49 @@ final class UserRepository extends HospitalRepository
         });
     }
 
+    /**
+     * The people at this branch who hold one role, for choosing between.
+     *
+     * Narrower than {@see listFor()} on purpose, and not a filter on it: this
+     * answers a PICKER on a form that reception fills in, so it returns only
+     * what a picker draws — an id and a name — and only accounts that can
+     * actually be chosen. Suspended accounts are left out because assigning a
+     * visit to somebody who cannot sign in produces a visit nobody is coming
+     * for.
+     *
+     * `$role` is never interpolated; it is bound. The roles come from a PHP
+     * enum, but this method is one `::` away from a request parameter and a
+     * repository should not depend on who remembered that.
+     *
+     * @return list<array{id: string, full_name: string, username: string}>
+     */
+    public function listByRole(?string $branchId, string $role): array
+    {
+        return $this->guard('list users holding a role', function () use ($branchId, $role): array {
+            [$where, $params] = $this->liveIn($branchId, 'u');
+
+            $params['role']      = $role;
+            $params['role_live'] = 0;
+            $params['active']    = 1;
+
+            $rows = $this->db->query(
+                'SELECT u.id, u.full_name, u.username'
+                . ' FROM hms_users u'
+                . ' INNER JOIN hms_user_roles r ON r.user_id = u.id'
+                . ' WHERE ' . $where
+                . ' AND r.role = :role AND r.is_voided = :role_live AND u.is_active = :active'
+                . ' ORDER BY u.full_name ASC',
+                $params,
+            );
+
+            return array_map(static fn(array $row): array => [
+                'id'        => (string) $row['id'],
+                'full_name' => (string) $row['full_name'],
+                'username'  => (string) $row['username'],
+            ], $rows);
+        });
+    }
+
     /** @param array<string, mixed> $columns */
     public function insert(array $columns, WriteStamp $stamp): void
     {

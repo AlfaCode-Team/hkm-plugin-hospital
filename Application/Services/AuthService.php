@@ -182,7 +182,7 @@ final readonly class AuthService implements AuthServiceContract
         ];
     }
 
-    public function resolve(string $token, ?string $ip = null): ?HospitalContext
+    public function resolve(string $token, ?string $ip = null, bool $slide = true): ?HospitalContext
     {
         $token = trim($token);
 
@@ -214,7 +214,13 @@ final readonly class AuthService implements AuthServiceContract
         // takes a row lock and an fsync. Throttling cannot shorten anybody's
         // session: a touch happens whenever a minute has passed, so `expires_at`
         // is never less than (timeout - 1 minute) ahead of now.
-        if (self::shouldTouch($session['last_seen_at'] ?? null, $now)) {
+        //
+        // A request the software made on its own does not slide it at all — see
+        // the contract. The session still EXPIRES on time in that case, because
+        // `findSession()` filters on `expires_at`, so a tab polling an abandoned
+        // desk gets a 401 fifteen minutes after the last keystroke rather than
+        // never.
+        if ($slide && self::shouldTouch($session['last_seen_at'] ?? null, $now)) {
             $this->users->touchSession(
                 (string) $session['session_id'],
                 $stamped,

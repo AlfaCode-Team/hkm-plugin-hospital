@@ -27,6 +27,14 @@ use Plugins\Hospital\Application\Context\HospitalContext;
  */
 final class AuthenticateStage implements HttpStageContract
 {
+    /**
+     * Set to `poll` by a client for a request it made on its own.
+     *
+     * Named on the stage rather than written twice, because the console's
+     * `fetchQueues()` has to send exactly this string.
+     */
+    public const string ACTIVITY_HEADER = 'X-Hms-Activity';
+
     public function handle(Request $request, callable $next): Response
     {
         $container = $request->container();
@@ -45,7 +53,7 @@ final class AuthenticateStage implements HttpStageContract
 
         /** @var AuthServiceContract $auth */
         $auth    = $container->make(AuthServiceContract::class);
-        $context = $auth->resolve($token, $request->ip());
+        $context = $auth->resolve($token, $request->ip(), slide: !self::isBackground($request));
 
         if ($context === null) {
             // One message for an unknown token, an expired one and a
@@ -69,6 +77,27 @@ final class AuthenticateStage implements HttpStageContract
         }
 
         return $next($request->withAttribute(HospitalContext::ATTRIBUTE, $context));
+    }
+
+    /**
+     * Whether the client says it made this request on its own.
+     *
+     * 3.4's auto-logout is measured from the last sign of a PERSON. A client
+     * that polls — the console refreshes its queue badges every thirty seconds,
+     * and a branch node its sync cursor — is a sign that a machine is switched
+     * on, and counting it slid the idle window forward for ever. Declaring it
+     * costs one header and is the only place the distinction is known: the same
+     * endpoint is a poll on a timer and a real question when somebody presses
+     * refresh.
+     *
+     * ABSENT MEANS INTERACTIVE, deliberately. A client that has never heard of
+     * this header behaves exactly as it did before, and the failure mode of a
+     * forgotten header is a session that lives too long rather than one that
+     * ends under somebody's hands.
+     */
+    private static function isBackground(Request $request): bool
+    {
+        return strtolower(trim((string) ($request->header(self::ACTIVITY_HEADER) ?? ''))) === 'poll';
     }
 
     /**
