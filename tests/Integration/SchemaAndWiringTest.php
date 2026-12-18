@@ -161,7 +161,19 @@ final class SchemaAndWiringTest extends TestCase
         // 432 -> 433: GET /visits/consultation-fees, so the same clerk can pick
         // the consultation being charged for without reading the Services price
         // list, which is the administrator's screen.
-        self::assertCount(433, $routes, 'the manifest no longer declares 433 routes');
+        // 433 -> 436: GET /visits/lab-tests, /visits/procedures and
+        // /visits/services. The three ordering forms identify catalogue entries
+        // by uuid, and `CatalogService::moduleFor()` governs every catalogue
+        // with `admin` — which a doctor, a nurse and a cashier all read as the
+        // empty string. So each orderable catalogue now has a read gated on the
+        // module that ORDERS from it; see `VisitService::orderable()`.
+        // 436 -> 437: POST /shifts/extend. "Allow authorized staff to extend the
+        // shift" — `admin`/all, because a cashier who could extend their own
+        // till could keep a drawer open past every count.
+        // 437 -> 439: GET /shifts/open-tills, so the `shift_id` picker can offer
+        // tills that are actually extendable, and POST /print-log — PRN-4's
+        // "every print is logged", which until now logged only lab results.
+        self::assertCount(439, $routes, 'the manifest no longer declares 439 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);

@@ -88,10 +88,32 @@ final class VisitRepository extends HospitalRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function queue(?string $branchId, VisitStatus $status, int $limit = 100): array
-    {
-        return $this->guard('read a queue', function () use ($branchId, $status, $limit): array {
+    public function queue(
+        ?string $branchId,
+        VisitStatus $status,
+        int $limit = 100,
+        /**
+         * Narrow the queue to ONE doctor's patients, plus the unassigned.
+         *
+         * Null means the whole branch's queue, which is what reception, triage,
+         * the cashier and an administrator all read. A doctor id is passed only
+         * when the hospital has asked for it — see
+         * {@see HospitalSettings::doctorScopedQueue()} for the rule and its two
+         * exemptions, and {@see VisitService::queue()} for who it applies to.
+         *
+         * `doctor_id IS NULL OR doctor_id = :doc` and not an equality: a visit
+         * reception did not assign belongs to whoever is free, and a query that
+         * hid it would mean an unassigned patient appears on no queue at all.
+         */
+        ?string $doctorId = null,
+    ): array {
+        return $this->guard('read a queue', function () use ($branchId, $status, $limit, $doctorId): array {
             [$where, $params] = $this->liveIn($branchId, 'v');
+
+            if ($doctorId !== null) {
+                $where          .= ' AND (v.doctor_id IS NULL OR v.doctor_id = :doc)';
+                $params['doc']   = $doctorId;
+            }
 
             $rows = $this->db->query(
                 // The fee columns ride along on rows this index already found:
@@ -190,10 +212,22 @@ final class VisitRepository extends HospitalRepository
     }
 
     /** How many live visits sit in each status — the queue badges on every screen. */
-    public function queueCounts(?string $branchId): array
+    public function queueCounts(?string $branchId, ?string $doctorId = null): array
     {
-        return $this->guard('count the queues', function () use ($branchId): array {
+        return $this->guard('count the queues', function () use ($branchId, $doctorId): array {
             [$where, $params] = $this->liveIn($branchId);
+
+            // NARROWED THE SAME WAY `queue()` IS, or the badge lies.
+            //
+            // These counts are the numbers on the menu beside each queue. A
+            // doctor whose queue shows two patients and whose badge says
+            // nineteen will go looking for seventeen patients who are not
+            // hers — so the two have to answer the same question, and the
+            // condition is written once in each place against the same rule.
+            if ($doctorId !== null) {
+                $where        .= ' AND (doctor_id IS NULL OR doctor_id = :doc)';
+                $params['doc'] = $doctorId;
+            }
 
             $rows = $this->db->query(
                 'SELECT status, COUNT(*) AS total FROM hms_visits WHERE ' . $where . ' GROUP BY status',
@@ -326,6 +360,47 @@ final class VisitRepository extends HospitalRepository
      *
      * @return list<array<string, mixed>>
      */
+    /**
+     * This patient's recent visits that CARRIED a consultation fee.
+     *
+     * The candidate set for the grace window (FR-6.6): a patient who paid for a
+     * consultation may be seen again free for the next fortnight. Whether a
+     * candidate actually COUNTS depends on whether its fee was settled, and
+     * that is a sum over `hms_bills` — so it is answered in the service with
+     * `BillingRepository::paidForVisits()` rather than joined here.
+     *
+     * TWO QUERIES AND NOT ONE, DELIBERATELY. A single query would need either a
+     * correlated subquery over the bills or a GROUP BY with a HAVING on a SUM,
+     * and the `feeOutstanding` rule — `feeRequired` AND the snapshotted fee
+     * MINUS what the bill took — already lives on {@see Visit}. Expressing it a
+     * second time in SQL is how the gate and the badge come to disagree, which
+     * is the exact failure the entity method was written to prevent.
+     *
+     * `$since` is a DATETIME STRING, formatted by the caller from the clock the
+     * rest of the write uses. Date arithmetic is not done here: the four
+     * supported drivers each spell it differently and none of them portably.
+     *
+     * @return list<array<string, mixed>>  newest first
+     */
+    public function feeBearingVisitsSince(
+        string $patientId,
+        ?string $branchId,
+        string $since,
+        int $limit = 20,
+    ): array {
+        return $this->guard('read a patient\'s recent consultations', function () use ($patientId, $branchId, $since, $limit): array {
+            [$where, $params] = $this->liveIn($branchId);
+
+            return self::normaliseAll($this->db->query(
+                'SELECT * FROM hms_visits WHERE ' . $where . ' AND patient_id = :patient'
+                . ' AND consultation_service_id IS NOT NULL AND consultation_fee > 0'
+                . ' AND created_at >= :since'
+                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $this->dialect()->page($limit),
+                $params + ['patient' => $patientId, 'since' => $since],
+            ));
+        });
+    }
+
     public function historyFor(string $patientId, ?string $branchId, int $limit = 50): array
     {
         return $this->guard('read a patient\'s visits', function () use ($patientId, $branchId, $limit): array {

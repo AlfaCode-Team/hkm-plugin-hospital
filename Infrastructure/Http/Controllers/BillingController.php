@@ -42,6 +42,11 @@ final class BillingController
         return Response::json($this->billing->invoice(HospitalContext::fromRequest($request), $id));
     }
 
+    public function recordPrint(Request $request): Response
+    {
+        return Response::json($this->billing->recordPrint(HospitalContext::fromRequest($request), $request->all()), 201);
+    }
+
     public function receipt(Request $request, string $id): Response
     {
         return Response::json($this->billing->receipt(HospitalContext::fromRequest($request), $id));

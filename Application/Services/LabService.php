@@ -65,7 +65,30 @@ final readonly class LabService implements LabServiceContract
             ? ['ordered', 'collected']     // the work still to do
             : [Input::oneOf($filters, 'status', ['ordered', 'collected', 'done'])];
 
-        return $this->orders->labQueue($context->branchFilterFor('lab'), $statuses);
+        return array_map(static function (array $row): array {
+            // WHETHER THIS TEST HAS BEEN PAID FOR, said in one word on the row.
+            //
+            // "After payment and cashier clearance, automatically notify the
+            // laboratory. Display the requested tests to laboratory staff for
+            // processing." The notification fires once; this is what the screen
+            // says ever after, so an attendant who was not watching the bell at
+            // six still knows which samples to take.
+            //
+            // A null balance means no live bill was found — a voided one, or a
+            // visit charged nothing. Reported as `unknown` rather than guessed
+            // either way: "paid" would send an attendant to work nobody has
+            // been charged for, and "unpaid" would hold up a test that was
+            // never going to be billed.
+            $balance = $row['balance'] ?? null;
+
+            $row['feeState'] = match (true) {
+                $balance === null => 'unknown',
+                (int) $balance <= 0 => 'paid',
+                default => 'unpaid',
+            };
+
+            return $row;
+        }, $this->orders->labQueue($context->branchFilterFor('lab'), $statuses));
     }
 
     public function show(HospitalContext $context, string $orderId): array
@@ -207,18 +230,31 @@ final readonly class LabService implements LabServiceContract
 
             // 5.12 and FR-3.7: "Doctor: results are ready." In-app only — no
             // SMS, no email, no running cost.
-            $this->audit->notify([
-                'id'               => Uuid::v4()->value,
-                'audience_role'    => Role::Doctor->value,
-                'audience_user_id' => $order['ordered_by'] ?? null,
-                'kind'             => 'lab.results_ready',
-                'title'            => sprintf('Results ready: %s', (string) $order['test_name']),
-                'body'             => sprintf('%s — visit %s', (string) ($order['patient_name'] ?? ''), (string) ($order['visit_no'] ?? '')),
-                'entity'           => 'lab_order',
-                'entity_id'        => $orderId,
-                'read_at'          => null,
-                'read_by'          => null,
-            ], $stamp);
+            //
+            // TO THE DOCTOR WHO ORDERED IT, AND NOT THE OTHER SIX. This used to
+            // set `audience_role` AND `audience_user_id`, which
+            // `AuditRepository::unreadFor()` matches with an OR — so every
+            // doctor in the hospital was told about every patient's results.
+            // "Restrict patient visibility to the assigned doctor" makes that
+            // wrong rather than merely noisy.
+            //
+            // The role is still the fallback when nothing recorded who ordered
+            // it: a result nobody is told about is worse than one the
+            // department hears, and an order with a null `ordered_by` is one
+            // the console's own sub-dispatch placed before `visit.open` could
+            // name a doctor.
+            $orderedBy = ($order['ordered_by'] ?? null) === null ? null : (string) $order['ordered_by'];
+
+            $this->audit->tell(
+                $stamp,
+                role:     $orderedBy === null ? Role::Doctor->value : null,
+                userId:   $orderedBy,
+                kind:     'lab.results_ready',
+                title:    sprintf('Results ready: %s', (string) $order['test_name']),
+                body:     sprintf('%s — visit %s', (string) ($order['patient_name'] ?? ''), (string) ($order['visit_no'] ?? '')),
+                entity:   'lab_order',
+                entityId: $orderId,
+            );
         });
 
         $this->audit->record(

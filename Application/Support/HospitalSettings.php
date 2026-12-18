@@ -57,6 +57,8 @@ final readonly class HospitalSettings
         'shift.night_start',
         'vitals.ranges',
         'lab.hold_until_paid',
+        'consultation.grace_days',
+        'visits.doctor_scoped',
         'stock.allow_negative',
         'pos.void_needs_admin',
         'security.idle_minutes',
@@ -151,6 +153,57 @@ final readonly class HospitalSettings
     public function holdLabResultsUntilPaid(): bool
     {
         return $this->flag('lab.hold_until_paid', 'HMS_LAB_HOLD_UNTIL_PAID', false);
+    }
+
+    /**
+     * How many days a paid consultation keeps the patient out of paying again.
+     *
+     * "Allow patients who have paid for medical consultation to return within
+     * 14 days without paying another consultation fee" — so 14 is the default,
+     * and it is a SETTING because the number is a commercial decision a
+     * hospital changes without a deploy.
+     *
+     * ZERO TURNS IT OFF, and that is the documented way to turn it off: a
+     * hospital that charges every visit sets 0 rather than having the waiver
+     * applied invisibly with no way to stop it. Negative values are clamped to
+     * zero for the same reason — a mistyped `-14` must not become a window
+     * stretching backwards into last year.
+     */
+    public function consultationGraceDays(): int
+    {
+        return max(0, $this->number('consultation.grace_days', 'HMS_CONSULTATION_GRACE_DAYS', 14));
+    }
+
+    /**
+     * Does a doctor's queue show only the patients assigned to that doctor?
+     *
+     * "Assign patients to specific doctors. Restrict patient visibility to the
+     * assigned doctor."
+     *
+     * ── ON BY DEFAULT, AND WHAT IT DOES *NOT* HIDE ──────────────────────────
+     * The restriction is on the QUEUE, which is what "visibility" means at a
+     * desk: the list a doctor works down. It is deliberately not a rule about
+     * reading a visit by its id, and that distinction is the safety margin —
+     * a doctor handed a visit number in an emergency can still open it, and
+     * the assigned doctor going off shift does not make a patient in the
+     * building unreachable.
+     *
+     * Two further exemptions, both load-bearing:
+     *
+     *   doctor_id IS NULL    on everybody's queue. A visit reception did not
+     *                        assign belongs to whichever doctor is free, and
+     *                        hiding it would mean an unassigned patient is
+     *                        seen by nobody — the opposite of the intent.
+     *   administrative roles see every queue. An owner or administrator has to
+     *                        be able to answer "where is this patient", and
+     *                        they are not treating anybody from a list.
+     *
+     * A hospital with one doctor on at a time, or one that rotates mid-visit,
+     * turns it off and gets the shared queue back.
+     */
+    public function doctorScopedQueue(): bool
+    {
+        return $this->flag('visits.doctor_scoped', 'HMS_DOCTOR_SCOPED_QUEUE', true);
     }
 
     /** FR-7.6: "unless an admin allows negative stock in settings". */

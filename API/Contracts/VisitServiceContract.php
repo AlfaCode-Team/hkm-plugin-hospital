@@ -101,6 +101,42 @@ interface VisitServiceContract
     public function consultationFees(HospitalContext $context): array;
 
     /**
+     * The lab tests this branch offers, for the doctor ordering them.
+     *
+     * Gated on `lab`/view, NOT `admin`. The catalogue screen is governed by
+     * `CatalogService::moduleFor()`, which gives all four catalogues to the
+     * owner and the branch administrator alone — so the doctor filling the
+     * order form cannot read the list the form identifies rows from. Same
+     * problem and same answer as {@see consultationFees()}.
+     *
+     * `about` carries the one extra column worth showing beside the price:
+     * the sample type here, the notes on a procedure, the service type on a
+     * service. One shape across the three so the console needs one row spec.
+     *
+     * @return list<array{id: string, name: string, price: int, about: ?string}>
+     */
+    public function orderableLabTests(HospitalContext $context): array;
+
+    /**
+     * The procedures this branch offers, for the doctor ordering them.
+     *
+     * Gated on `procedures`/view. See {@see orderableLabTests()}.
+     *
+     * @return list<array{id: string, name: string, price: int, about: ?string}>
+     */
+    public function orderableProcedures(HospitalContext $context): array;
+
+    /**
+     * The services this branch sells, for the cashier charging them.
+     *
+     * Gated on `billing`/view: putting a service on a bill is a billing
+     * action, not clinical care. See {@see orderableLabTests()}.
+     *
+     * @return list<array{id: string, name: string, price: int, about: ?string}>
+     */
+    public function orderableServices(HospitalContext $context): array;
+
+    /**
      * Move a visit to another queue (4.2).
      *
      * @param  array<string, mixed> $input  status, note

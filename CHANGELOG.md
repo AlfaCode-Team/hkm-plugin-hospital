@@ -4,6 +4,77 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-18
+
+The nine amendments filed as "FINAL HMS AMENDMENTS AND OUTSTANDING ISSUES",
+and four defects found while verifying them in a browser.
+
+### Added
+
+- **A patient is assigned to ONE doctor, and only that doctor is told.**
+  `visit.assigned` is addressed with `audience_user_id` and no
+  `audience_role`, because `AuditRepository::unreadFor()` matches
+  `audience_user_id = :me OR audience_role IN (...)` — setting both tells
+  everybody. The doctor's queues and inbox are scoped to their own patients;
+  `HMS_DOCTOR_SCOPED_QUEUE` (default on) turns the scoping off for a hospital
+  with one consulting room, where every visit is that doctor's anyway.
+- **The laboratory request walks doctor → cashier → laboratory.** Ordering a
+  test charges the visit immediately and tells the cashier there is money to
+  take (`lab.awaiting_payment`); settling the bill tells the laboratory the
+  work may start (`lab.cleared_for_collection`). The lab's own queue carries a
+  **fee state** column, so a test whose bill is not settled is visible as
+  unpaid rather than absent.
+- **Ordering a procedure, and the procedures queue.** Charged when ordered,
+  not when performed: a dressing ordered and then refused is a conversation at
+  the counter, not a charge that silently never appeared. `procedure.ordered`
+  → cashier, and on payment `procedure.cleared_to_perform` → nurse.
+- **Prescribing, billing and clearing medication** follow the same three
+  steps, so the pharmacy is told once the money is in rather than once the
+  prescription is written.
+- **A two-week consultation grace period.** A patient who paid a consultation
+  within `HMS_CONSULTATION_GRACE_DAYS` (default 14) opens a new visit with no
+  consultation fee and no bill line at all. The waiver is recorded on the
+  visit that received it, naming the visit that earned it — without that pair,
+  "why is this consultation on no bill" has no answer anywhere.
+- **Extending a shift past its close.** A manager may push a till's deadline
+  (`POST /shifts/extend`, `admin/all`); `mustCloseBy()` honours an extension
+  only when it is later than the window's own end, so an extension can never
+  shorten a shift. `GET /shifts/open-tills` lists what is still open.
+- **A reprint is logged** (`POST /print-log`), with the copy number and
+  whether it is a duplicate, so "who ran off a second receipt" has an answer.
+
+### Fixed
+
+- **Ordering a lab test, ordering a procedure and moving a visit by hand
+  recorded no audit line of their own.** All three posted a notification with
+  `AuditTrail::tell()` — which writes to `hms_notifications`, not to the audit
+  trail — and so reached `AuditFallback`, which filed them as
+  `hms.visits.lab_orders.unnamed`, `hms.visits.procedures.unnamed` and
+  `hms.visits.move.unnamed` with "No service recorded an audit line for this
+  request." This was not theoretical: every order placed through the console
+  landed that way, and `procedure.performed` already named itself, so the
+  record showed a procedure done and never showed who asked for it. They now
+  record `lab.ordered`, `procedure.ordered` and `visit.moved`. A manual move
+  matters most of the three — `hms_visit_status_log` says a visit moved, but
+  not that a person moved it outside the normal path.
+- **`recordPrint()` fell through to the same fallback**, filing
+  `hms.print.log.unnamed`. A reprint is exactly the event an audit is asked
+  about later, so it names itself.
+- **The doctor's pickers read the catalogue tables, and the catalogue could
+  only be filled from a CSV.** `GET /visits/lab-tests`, `/visits/procedures`
+  and `/visits/services` publish what is orderable, so a picker shows the
+  price list rather than nothing.
+
+### Changed
+
+- `HMS_CONSULTATION_GRACE_DAYS` (int, default 14) and
+  `HMS_DOCTOR_SCOPED_QUEUE` (bool, default true) are declared in `config[]`.
+- The night shift keeps the date it started on, so a till opened at 20:00 and
+  closed at 02:00 belongs to one business day and one count.
+- `shift.night_start` ships as **20:00**. A hospital whose night shift begins
+  at 18:00 sets it per hospital, in the console's settings or through
+  `HMS_SHIFT_NIGHT_START`.
+
 ## [1.1.0] - 2026-12-10
 
 ### Fixed

@@ -6,6 +6,7 @@ namespace Plugins\Hospital\Application\Support;
 
 use Plugins\Hospital\Application\Context\HospitalContext;
 use Plugins\Hospital\Application\Context\WriteStamp;
+use Plugins\Hospital\Domain\ValueObjects\Uuid;
 use Plugins\Hospital\Infrastructure\Persistence\AuditRepository;
 
 /**
@@ -115,6 +116,73 @@ final readonly class AuditTrail
     public function notify(array $columns, WriteStamp $stamp): void
     {
         $this->audit->notify($columns, $stamp);
+    }
+
+    /**
+     * Tell somebody something, without the caller assembling a row.
+     *
+     * `notify()` above takes the table's columns, and every caller was
+     * therefore minting a uuid and spelling out four nulls to say one sentence.
+     * Six more hand-off notifications — doctor assigned, tests to bill,
+     * prescription to bill, patient cleared, lab paid, pharmacy paid — would
+     * have been six more copies of that, and a copy is where `read_at` quietly
+     * stops being set.
+     *
+     * ── $role AND $userId ARE AN *OR*, NOT A NARROWING ──────────────────────
+     * {@see AuditRepository::unreadFor()} matches
+     * `audience_user_id = :me OR audience_role IN (...)`, so passing BOTH does
+     * not aim a notification at one person — it tells that person AND everyone
+     * holding the role. Which is why the two are used for different things and
+     * never casually together:
+     *
+     *   role only     a department. "A prescription is waiting to be billed"
+     *                 belongs to whichever cashier is at the counter, and would
+     *                 be lost if it were addressed to the one who happened to
+     *                 be on when it was written.
+     *   user only     one person, EXCLUSIVELY. "You have a patient waiting" is
+     *                 the assigned doctor's, and a hospital that asked for
+     *                 doctor-specific assignment did not ask for the other six
+     *                 doctors to be told. Pass `role: null` for this.
+     *   both          deliberately broadcast, with one person named. Used where
+     *                 a hand-off must not be dropped if its owner is off shift.
+     *
+     * Getting this wrong is silent: the notification appears, in more inboxes
+     * than intended, and nothing reports it.
+     *
+     * NEVER THROWS, for the reason `record()` does not: see the class note. A
+     * courtesy must not roll back the work it is a courtesy about.
+     */
+    public function tell(
+        WriteStamp $stamp,
+        ?string $role,
+        string $kind,
+        string $title,
+        ?string $body = null,
+        ?string $entity = null,
+        ?string $entityId = null,
+        ?string $userId = null,
+    ): void {
+        $this->audit->notify([
+            'id'               => Uuid::v4()->value,
+            'audience_role'    => $role,
+            'audience_user_id' => $userId,
+            'kind'             => $kind,
+            // Trimmed to the column widths rather than left to the driver.
+            // MySQL in strict mode REFUSES an over-long string and the insert
+            // would be swallowed by `notify()` — a notification silently absent
+            // because a patient has a long name.
+            'title'            => self::clip($title, 160),
+            'body'             => $body === null ? null : self::clip($body, 500),
+            'entity'           => $entity,
+            'entity_id'        => $entityId,
+            'read_at'          => null,
+            'read_by'          => null,
+        ], $stamp);
+    }
+
+    private static function clip(string $text, int $max): string
+    {
+        return mb_strlen($text) <= $max ? $text : mb_substr($text, 0, $max - 1) . '…';
     }
 
     /**

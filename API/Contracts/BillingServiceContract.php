@@ -112,6 +112,22 @@ interface BillingServiceContract
     public function invoice(HospitalContext $context, string $billId): array;
 
     /**
+     * Record that a document actually reached a printer (PRN-4).
+     *
+     * SEPARATE from {@see invoice()} and {@see receipt()}, which merely BUILD a
+     * document and are called to show one on screen too — `pay()` returns a
+     * receipt with every payment. Logging a print when a document is built
+     * would stamp the first real copy DUPLICATE and make the label meaningless.
+     *
+     * `document` is a closed set: receipt, invoice, prescription,
+     * shift_summary. A lab result logs its own on release.
+     *
+     * @param  array<string, mixed> $input  document, document_id, printer
+     * @return array{document: string, documentId: string, isDuplicate: bool}
+     */
+    public function recordPrint(HospitalContext $context, array $input): array;
+
+    /**
      * FR-9.3 and FR-9.7: a receipt, and a reprint marked DUPLICATE.
      *
      * @return array<string, mixed> a printable document

@@ -16,10 +16,12 @@ use Plugins\Hospital\Domain\Services\BillMath;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\ApprovalAction;
 use Plugins\Hospital\Domain\ValueObjects\Money;
+use Plugins\Hospital\Domain\ValueObjects\Role;
 use Plugins\Hospital\Domain\ValueObjects\Uuid;
 use Plugins\Hospital\Domain\ValueObjects\VisitStatus;
 use Plugins\Hospital\Application\Support\AuditTrail;
 use Plugins\Hospital\Infrastructure\Persistence\BillingRepository;
+use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SequenceRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\VisitRepository;
@@ -53,6 +55,12 @@ final readonly class BillingService implements BillingServiceContract
         private AuditTrail $audit,
         private DocumentBuilder $documents,
         private UnitOfWork $work,
+        /**
+         * The clinical orders on a visit, READ ONLY, so that settling a bill
+         * can tell the lab and the pharmacy the patient has paid. Billing does
+         * not write to them: it asks what is waiting and says so.
+         */
+        private OrderRepository $orders,
         /**
          * NULLABLE, like {@see AuthService}'s. Billing is on the path of every
          * sale in the hospital and must keep working on a deployment whose
@@ -301,6 +309,22 @@ final readonly class BillingService implements BillingServiceContract
 
             $this->bills->recalculate($billId);
 
+            // ── THE CLEARANCE HAND-OFF ───────────────────────────────────────
+            //
+            // "After payment and cashier clearance, automatically notify the
+            // laboratory" — and the same for the pharmacy, which already
+            // REFUSES to dispense an unsettled prescription
+            // ({@see PharmacyService::dispense()}) but had no way of learning
+            // that one had just become dispensable.
+            //
+            // Inside the transaction, after `recalculate()`, because the
+            // balance this reads is the one that decides. Read before it and
+            // the bill still shows the balance this payment just cleared;
+            // after the commit there is no `WriteStamp` to write with, and a
+            // notification without a revision never leaves the branch — the
+            // defect {@see AuditTrail} exists to document.
+            $this->announceClearance($billId, $context->branchFilterFor('billing'), $stamp);
+
             return $id;
         });
 
@@ -374,7 +398,77 @@ final readonly class BillingService implements BillingServiceContract
         $assembled = $this->assemble($context, $this->requireBill($context, $billId));
         $settings  = HospitalSettings::load($this->settingsRepository, $context->branchId);
 
-        return $this->documents->invoice($settings, $assembled, $context);
+        // PRN-4 applies to an invoice exactly as it does to a receipt, and this
+        // did not read the count at all — so a reprinted invoice carried no
+        // DUPLICATE and two identical copies of one bill could be handed to a
+        // payer with nothing to tell them apart. See `receipt()` for why the
+        // COUNT decides rather than a stored flag.
+        $printed = $this->audit->printCount('invoice', $billId);
+
+        return $this->documents->invoice($settings, $assembled, $context, isDuplicate: $printed > 0);
+    }
+
+    /**
+     * Record that a document actually reached a printer.
+     *
+     * ── A VIEW IS NOT A PRINT, AND THAT IS WHY THIS IS SEPARATE ──────────────
+     * `receipt()` and `invoice()` BUILD a document, and they are called to show
+     * one on screen as well as to print it — `pay()` returns a receipt with
+     * every payment, whether or not the till has paper in it. If building a
+     * document logged a print, the first real print would come out stamped
+     * DUPLICATE and PRN-4's label would mean nothing.
+     *
+     * So the client says when it has printed, and this is what it says it to.
+     * {@see LabService::release()} does not use this: releasing a result IS the
+     * print there, one action, and it logs its own.
+     *
+     * ── IT DOES NOT CHECK THAT THE DOCUMENT EXISTS ─────────────────────────
+     * It checks the CALLER may read that kind of document and that the id is a
+     * uuid, and writes the line. A print log is a record of what somebody did,
+     * not a second opinion about whether they should have — and a stricter
+     * version would have to load a bill to log a bill, which turns "I pressed
+     * print" into an operation that can fail for reasons about the bill.
+     *
+     * @param  array<string, mixed> $input  document, document_id, printer
+     * @return array{document: string, documentId: string, isDuplicate: bool}
+     */
+    public function recordPrint(HospitalContext $context, array $input): array
+    {
+        $context->assertCan('billing', AccessLevel::View);
+
+        // A CLOSED SET, because `document` is the key the count is grouped by:
+        // a typo would start a fresh series silently, and every copy of the
+        // misspelled document would print as an original.
+        $document = Input::oneOf($input, 'document', ['receipt', 'invoice', 'prescription', 'shift_summary']);
+        $id       = Input::uuid($input, 'document_id');
+        $before   = $this->audit->printCount($document, $id);
+
+        $this->work->write($context, 'Logging a print', function (WriteStamp $stamp) use ($context, $document, $id, $before, $input): void {
+            $this->audit->recordPrint([
+                'id'           => Uuid::v4()->value,
+                'document'     => $document,
+                'document_id'  => $id,
+                'printer'      => Input::optionalString($input, 'printer', 120),
+                'is_duplicate' => $before > 0 ? 1 : 0,
+                'printed_by'   => $context->userId,
+                'printed_at'   => $stamp->at,
+            ], $stamp);
+        });
+
+        // WITHOUT THIS the request falls to `AuditFallback`, which records
+        // `hms.print.log.unnamed` with "No service recorded an audit line for
+        // this request." Measured in the console: a reprint is exactly the
+        // event an audit is asked about later ("who ran off a second receipt"),
+        // so it names itself rather than arriving as an unnamed write.
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username, 'print.recorded',
+            $document, $id, ['duplicate' => $before > 0, 'copy' => $before + 1],
+            $context->ip, $this->work->stampedNow(),
+        );
+
+        // What the NEXT copy will be, which is what a client needs in order to
+        // label it without asking again.
+        return ['document' => $document, 'documentId' => $id, 'isDuplicate' => true];
     }
 
     public function receipt(HospitalContext $context, string $paymentId): array
@@ -699,6 +793,111 @@ final readonly class BillingService implements BillingServiceContract
     }
 
     /** @return array<string, mixed> */
+    /**
+     * Tell the departments waiting on money that the money has arrived.
+     *
+     * ── IT FIRES ONLY WHEN THE BILL IS ACTUALLY CLEAR ───────────────────────
+     * A part payment is not a clearance. The pharmacy's own gate is
+     * `balance > 0` — one rule, not two — so announcing a hand-off at 20,000
+     * of a 30,000 bill would send an attendant to a prescription that is still
+     * refused, which teaches the attendant to ignore the notification.
+     *
+     * ── AND ONLY FOR WORK STILL WAITING ─────────────────────────────────────
+     * A visit whose tests were all reported and whose prescription was
+     * dispensed is a patient settling a debt afterwards, not a hand-off. The
+     * statuses are what separate the two:
+     *
+     *      lab orders        `ordered`   sample not taken yet
+     *      procedures        `ordered`   not performed yet
+     *      prescriptions     `pending`   not dispensed yet
+     *
+     * ── NEVER THROWS, AND NEVER UN-TAKES A PAYMENT ──────────────────────────
+     * It runs inside the payment's transaction, so an exception here WOULD roll
+     * the payment back — a cashier whose drawer has the cash and whose system
+     * has no record of it. Every read is wrapped: a courtesy must not be able
+     * to lose money. `AuditTrail::tell()` already swallows its own writes; this
+     * guards the three reads in front of them.
+     */
+    private function announceClearance(string $billId, ?string $branchId, WriteStamp $stamp): void
+    {
+        try {
+            $bill = $this->bills->find($billId, $branchId);
+
+            // A counter sale has no visit, so there is nothing to hand off: the
+            // customer walked away with the medicine at the till.
+            if ($bill === null || (int) $bill['balance'] > 0 || ($bill['visit_id'] ?? null) === null) {
+                return;
+            }
+
+            $visitId = (string) $bill['visit_id'];
+            $patient = (string) ($bill['patient_name'] ?? '');
+            $visit   = $this->visits->find($visitId, $branchId);
+            $visitNo = (string) ($visit['visit_no'] ?? '');
+
+            $waiting = static fn(array $rows, string $status): int => \count(
+                array_filter($rows, static fn(array $r): bool => (string) ($r['status'] ?? '') === $status),
+            );
+
+            $tests = $waiting($this->orders->labOrdersFor($visitId), 'ordered');
+
+            if ($tests > 0) {
+                $this->audit->tell(
+                    $stamp,
+                    role:     Role::Lab->value,
+                    kind:     'lab.cleared_for_collection',
+                    title:    sprintf('Paid — ready for the lab: %s', $patient),
+                    body:     sprintf(
+                        '%d test%s on visit %s. The bill is settled.',
+                        $tests,
+                        $tests === 1 ? '' : 's',
+                        $visitNo,
+                    ),
+                    entity:   'visit',
+                    entityId: $visitId,
+                );
+            }
+
+            $scripts = $waiting($this->orders->prescriptionsFor($visitId), 'pending');
+
+            if ($scripts > 0) {
+                $this->audit->tell(
+                    $stamp,
+                    role:     Role::Pharmacy->value,
+                    kind:     'prescription.cleared_for_dispensing',
+                    title:    sprintf('Paid — ready to dispense: %s', $patient),
+                    body:     sprintf('Visit %s. The bill is settled.', $visitNo),
+                    entity:   'visit',
+                    entityId: $visitId,
+                );
+            }
+
+            $procedures = $waiting($this->orders->procedureOrdersFor($visitId), 'ordered');
+
+            if ($procedures > 0) {
+                // The NURSE, not a "procedures" role — there is none. The
+                // matrix gives `nurse` full access to `procedures` and the
+                // doctor only `create`, so the person who carries a dressing
+                // out is a nurse.
+                $this->audit->tell(
+                    $stamp,
+                    role:     Role::Nurse->value,
+                    kind:     'procedure.cleared_to_perform',
+                    title:    sprintf('Paid — procedure can go ahead: %s', $patient),
+                    body:     sprintf(
+                        '%d procedure%s on visit %s. The bill is settled.',
+                        $procedures,
+                        $procedures === 1 ? '' : 's',
+                        $visitNo,
+                    ),
+                    entity:   'visit',
+                    entityId: $visitId,
+                );
+            }
+        } catch (\Throwable) {
+            // See the note above. A hand-off never costs a payment.
+        }
+    }
+
     private function requireBill(HospitalContext $context, string $billId): array
     {
         $bill = $this->bills->find($billId, $context->branchFilterFor('billing'));

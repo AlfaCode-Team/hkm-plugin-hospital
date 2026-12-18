@@ -109,6 +109,52 @@ final readonly class ShiftWindow
         ];
     }
 
+    /**
+     * When a shift row OUGHT to have been closed, and whether it is late.
+     *
+     * ── THE DEADLINE IS THE WINDOW'S END, OR THE EXTENSION IF THERE IS ONE ───
+     * "Automatically close the day shift at 6:00 PM. Allow authorized staff to
+     * extend the shift." So there are two answers and the later one wins: the
+     * end of the shift's own span, and whatever a supervisor granted on top.
+     *
+     * An extension EARLIER than the window's end is ignored rather than
+     * honoured. A supervisor cannot shorten a shift by granting it — closing a
+     * till early is the cashier's own `close`, with a count, and a deadline
+     * that moved backwards would auto-close a drawer somebody is still using.
+     *
+     * ── IT TAKES THE ROW, NOT A SHIFT OBJECT ────────────────────────────────
+     * There is no Shift entity in this module; `hms_shifts` rows travel as
+     * arrays through the service and the sync. Rather than invent one for this,
+     * the rule reads the three columns it needs and says so in the signature.
+     *
+     * @param  string      $businessDate  Y-m-d, the date the shift is filed under
+     * @param  string|null $extendedUntil 'Y-m-d H:i:s', or null for none
+     * @return \DateTimeImmutable  the instant the shift stops being allowed open
+     */
+    public function mustCloseBy(
+        string $businessDate,
+        ShiftType $type,
+        \DateTimeZone $zone,
+        ?string $extendedUntil = null,
+    ): \DateTimeImmutable {
+        [, $end] = $this->spanOf($businessDate, $type, $zone);
+
+        if ($extendedUntil === null || trim($extendedUntil) === '') {
+            return $end;
+        }
+
+        try {
+            $granted = new \DateTimeImmutable($extendedUntil, $zone);
+        } catch (\Throwable) {
+            // An unparseable stamp is treated as no extension. The alternative
+            // — throwing — would make one bad row stop the sweep closing every
+            // other till in the hospital.
+            return $end;
+        }
+
+        return $granted > $end ? $granted : $end;
+    }
+
     /** @throws \DomainException */
     private static function minutes(string $clock, string $what): int
     {

@@ -131,13 +131,24 @@ final readonly class DocumentBuilder
      * @param  array{bill: array<string, mixed>, items: list<array<string, mixed>>, payments: list<array<string, mixed>>, visit?: ?array<string, mixed>} $assembled
      * @return array<string, mixed>
      */
-    public function invoice(HospitalSettings $settings, array $assembled, HospitalContext $context): array
-    {
+    public function invoice(
+        HospitalSettings $settings,
+        array $assembled,
+        HospitalContext $context,
+        bool $isDuplicate = false,
+    ): array {
         $bill  = $assembled['bill'];
         $items = $assembled['items'];
 
         $printer = EscPos::begin();
         $this->header($printer, $settings);
+
+        if ($isDuplicate) {
+            // PRN-4 applies here too, and for a sharper reason than on a
+            // receipt: two copies of one invoice in a payer's hands is two
+            // claims unless one of them says it is a copy.
+            $printer->align('center')->big(true)->line('DUPLICATE')->big(false)->align('left')->feed();
+        }
 
         $printer->align('center')->bold(true)->line('INVOICE')->bold(false)->align('left')->feed();
         $printer->pair('Bill', (string) $bill['bill_no']);
@@ -165,7 +176,7 @@ final readonly class DocumentBuilder
         $printer->align('center')->line('This is not a receipt.')->align('left');
         $printer->cut();
 
-        return $this->render('invoice', (string) $bill['id'], $printer, false, [
+        return $this->render('invoice', (string) $bill['id'], $printer, $isDuplicate, [
             'billNo'  => (string) $bill['bill_no'],
             'total'   => (int) $bill['total'],
             'paid'    => (int) $bill['paid'],

@@ -37,6 +37,50 @@ interface ShiftServiceContract
     public function current(HospitalContext $context): ?array;
 
     /**
+     * Let a named till stay open past the end of its shift.
+     *
+     * `admin`/all — "authorized staff", which is not the cashier holding the
+     * drawer. Measured from the shift's existing deadline, not from now, so the
+     * same decision means the same thing whenever the supervisor reaches the
+     * screen. A closed shift is refused.
+     *
+     * @param  array<string, mixed> $input  shift_id, minutes (1-720), note
+     * @return array<string, mixed>
+     */
+    public function extend(HospitalContext $context, array $input): array;
+
+    /**
+     * The tills currently open, each with the deadline it is counting down to.
+     *
+     * `admin`/view. Exists for the `shift_id` picker on {@see extend()}, which
+     * must offer only shifts that can be extended — the Shift history screen is
+     * mostly closed ones. See the implementation for why `fixed` cannot narrow
+     * that screen instead.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function openTills(HospitalContext $context): array;
+
+    /**
+     * Close every till past its deadline, without a count.
+     *
+     * The automation behind "automatically close the day shift at 6:00 PM".
+     * Idempotent, so it is safe on a short cron interval. `counted_cash` and
+     * `difference` are left NULL because nobody counted the drawer, and the
+     * administrator is notified for every one.
+     *
+     * @return array{closed: int, skipped: int, failed: int, shifts: list<string>}
+     */
+    public function closeOverdue(HospitalContext $context): array;
+
+    /**
+     * The ids of the tills {@see closeOverdue()} would close, without writing.
+     *
+     * @return list<string>
+     */
+    public function overdue(HospitalContext $context): array;
+
+    /**
      * @param  array<string, mixed> $filters  from, to, user_id, shift_type, open_only, page, per_page
      * @return array{data: list<array<string, mixed>>, page: int, perPage: int, total: int}
      */

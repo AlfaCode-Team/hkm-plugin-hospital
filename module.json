@@ -1,6 +1,6 @@
 {
     "name": "hospital",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "kernel": "^1.22.0",
     "solves": "hospital.operations",
     "type": "module",
@@ -189,6 +189,33 @@
                     "name": "hms.visits.consultation_fees",
                     "filters": [
                         "hms.can:visits,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/visits/lab-tests",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@orderableLabTests",
+                    "name": "hms.visits.orderable_lab_tests",
+                    "filters": [
+                        "hms.can:lab,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/visits/procedures",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@orderableProcedures",
+                    "name": "hms.visits.orderable_procedures",
+                    "filters": [
+                        "hms.can:procedures,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/visits/services",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\VisitController@orderableServices",
+                    "name": "hms.visits.orderable_services",
+                    "filters": [
+                        "hms.can:billing,view"
                     ]
                 },
                 {
@@ -565,6 +592,15 @@
                 },
                 {
                     "method": "POST",
+                    "path": "/print-log",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BillingController@recordPrint",
+                    "name": "hms.print.log",
+                    "filters": [
+                        "hms.can:billing,view"
+                    ]
+                },
+                {
+                    "method": "POST",
                     "path": "/bills/{id:uuid}/void",
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BillingController@voidBill",
                     "name": "hms.bills.void",
@@ -634,6 +670,24 @@
                     "path": "/shifts/close",
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\ShiftController@close",
                     "name": "hms.shifts.close"
+                },
+                {
+                    "method": "GET",
+                    "path": "/shifts/open-tills",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\ShiftController@openTills",
+                    "name": "hms.shifts.open_tills",
+                    "filters": [
+                        "hms.can:admin,view"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/shifts/extend",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\ShiftController@extend",
+                    "name": "hms.shifts.extend",
+                    "filters": [
+                        "hms.can:admin,all"
+                    ]
                 },
                 {
                     "method": "GET",
@@ -3961,6 +4015,18 @@
             "type": "bool",
             "required": false,
             "default": false
+        },
+        {
+            "key": "HMS_CONSULTATION_GRACE_DAYS",
+            "type": "int",
+            "required": false,
+            "default": 14
+        },
+        {
+            "key": "HMS_DOCTOR_SCOPED_QUEUE",
+            "type": "bool",
+            "required": false,
+            "default": true
         },
         {
             "key": "HMS_VOID_NEEDS_ADMIN",

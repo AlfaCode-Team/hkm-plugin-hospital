@@ -57,6 +57,21 @@ final class VisitController
         return Response::json($this->visits->consultationFees(HospitalContext::fromRequest($request)));
     }
 
+    public function orderableLabTests(Request $request): Response
+    {
+        return Response::json($this->visits->orderableLabTests(HospitalContext::fromRequest($request)));
+    }
+
+    public function orderableProcedures(Request $request): Response
+    {
+        return Response::json($this->visits->orderableProcedures(HospitalContext::fromRequest($request)));
+    }
+
+    public function orderableServices(Request $request): Response
+    {
+        return Response::json($this->visits->orderableServices(HospitalContext::fromRequest($request)));
+    }
+
     public function recordVitals(Request $request, string $id): Response
     {
         return Response::json($this->visits->recordVitals(HospitalContext::fromRequest($request), $id, $request->all()), 201);

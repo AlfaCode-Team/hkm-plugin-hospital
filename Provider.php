@@ -418,6 +418,8 @@ final class Provider implements ModuleContract
             audit:              $c->make(AuditTrail::class),
             documents:          $c->make(DocumentBuilder::class),
             work:               $c->make(UnitOfWork::class),
+            // So a settled bill can tell the lab and the pharmacy. Read only.
+            orders:             $c->make(OrderRepository::class),
             // Writing a debt off needs a second signature. Optional, so a
             // deployment without the approvals tables still bills normally —
             // it simply cannot write anything off, which is the safe direction.

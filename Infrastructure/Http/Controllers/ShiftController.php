@@ -32,6 +32,16 @@ final class ShiftController
         return Response::json($this->shifts->current(HospitalContext::fromRequest($request)));
     }
 
+    public function openTills(Request $request): Response
+    {
+        return Response::json($this->shifts->openTills(HospitalContext::fromRequest($request)));
+    }
+
+    public function extend(Request $request): Response
+    {
+        return Response::json($this->shifts->extend(HospitalContext::fromRequest($request), $request->all()));
+    }
+
     public function index(Request $request): Response
     {
         return Response::json($this->shifts->history(HospitalContext::fromRequest($request), $request->queryAll()));

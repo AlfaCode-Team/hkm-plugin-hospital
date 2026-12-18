@@ -40,17 +40,34 @@ final class OrderRepository extends HospitalRepository
             [$where, $params]      = $this->liveIn($branchId, 'o');
             [$names, $statusParams] = self::inClause('st', $statuses);
 
+            // THE BILL RIDES ALONG, as it does on `pharmacyQueue()` below.
+            //
+            // "After payment and cashier clearance, automatically notify the
+            // laboratory. Display the requested tests to laboratory staff for
+            // processing." The notification is sent when the bill clears
+            // ({@see BillingService::announceClearance()}), but a notification
+            // is a moment and a queue is a screen — an attendant who was not
+            // looking at six o'clock needs the queue itself to say which of
+            // these may be collected.
+            //
+            // A LEFT join and not an inner one: a lab order on a visit whose
+            // bill has been voided must still appear. It is a test somebody
+            // ordered, and hiding it would lose the sample rather than the
+            // charge. `balance` is then null, which the service reads as
+            // unknown and not as settled.
             $rows = $this->db->query(
-                'SELECT o.*, p.patient_no, p.full_name AS patient_name, p.sex, p.age_years, v.visit_no'
+                'SELECT o.*, p.patient_no, p.full_name AS patient_name, p.sex, p.age_years, v.visit_no,'
+                . ' b.id AS bill_id, b.status AS bill_status, b.balance'
                 . ' FROM hms_lab_orders o'
                 . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
+                . ' LEFT JOIN hms_bills b ON b.visit_id = o.visit_id AND b.is_voided = :billlive'
                 . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')'
                 . ' ORDER BY o.ordered_at ASC, o.rev ASC, o.id ASC' . $this->dialect()->page($limit),
-                $params + $statusParams,
+                $params + $statusParams + ['billlive' => 0],
             );
 
-            return self::normaliseAll($rows, [], ['age_years']);
+            return self::normaliseAll($rows, [], ['age_years', 'balance']);
         });
     }
 

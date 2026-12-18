@@ -109,6 +109,41 @@ final class ShiftRepository extends HospitalRepository
         });
     }
 
+    /**
+     * Every till still open on this branch, oldest first.
+     *
+     * The sweep that closes overdue shifts reads this, and the count it returns
+     * is the number of COUNTERS in a hospital — four, on 1.2's LAN — not a table
+     * scan. `closed_at IS NULL` over `idx_hms_shift_user` answers it.
+     *
+     * NOT filtered by business date or type. A till left open on Friday is
+     * exactly the row the sweep exists to find on Monday, and a filter on
+     * "today" would hide the only case that matters.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function stillOpen(?string $branchId, int $limit = 200): array
+    {
+        return $this->guard('read the open tills', function () use ($branchId, $limit): array {
+            [$where, $params] = $this->liveIn($branchId, 's');
+
+            // The holder's NAME comes along, as it does on `search()`: both the
+            // sweep's report and the picker that extends a till identify a
+            // drawer by whose it is, and a uuid identifies it to nobody.
+            return self::normaliseAll(
+                $this->db->query(
+                    'SELECT s.*, u.full_name AS user_name, u.username FROM hms_shifts s'
+                    . ' INNER JOIN hms_users u ON u.id = s.user_id'
+                    . ' WHERE ' . $where . ' AND s.closed_at IS NULL'
+                    . ' ORDER BY s.opened_at ASC, s.rev ASC, s.id ASC' . $this->dialect()->page($limit),
+                    $params,
+                ),
+                [],
+                ['opening_float'],
+            );
+        });
+    }
+
     /** @param array<string, mixed> $columns */
     public function insert(array $columns, WriteStamp $stamp): void
     {
