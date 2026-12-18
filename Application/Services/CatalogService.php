@@ -99,6 +99,10 @@ final readonly class CatalogService implements CatalogServiceContract
         $columns = $this->columnsFrom($kind, $input, required: true);
         $fields  = $kind === CatalogKind::LabTest ? $this->resultFieldsFrom($input) : [];
 
+        if ($kind === CatalogKind::LabTest && $fields === []) {
+            $fields = $this->defaultResultFields();
+        }
+
         $id = $this->work->write($context, 'Adding a catalogue entry', function (WriteStamp $stamp) use ($context, $kind, $columns, $fields): string {
             $id = Uuid::v4()->value;
 
@@ -235,6 +239,21 @@ final readonly class CatalogService implements CatalogServiceContract
                 } else {
                     $id = Uuid::v4()->value;
                     $this->catalog->insert($kind, ['id' => $id, 'is_active' => 1] + $columns, $stamp);
+
+                    // A CSV carries no result fields, so an imported test used
+                    // to arrive unreportable. Only on the INSERT branch: a
+                    // re-run of the same file must not resurrect fields an
+                    // administrator has since replaced.
+                    if ($kind === CatalogKind::LabTest) {
+                        foreach ($this->defaultResultFields() as $order => $field) {
+                            $this->catalog->insertField([
+                                'id'          => Uuid::v4()->value,
+                                'lab_test_id' => $id,
+                                'sort_order'  => $order,
+                            ] + $field, $stamp);
+                        }
+                    }
+
                     $this->recordPrices($context, $kind, $id, [], $columns, $stamp);
                 }
 
@@ -337,6 +356,33 @@ final readonly class CatalogService implements CatalogServiceContract
      * @param  array<string, mixed> $input
      * @return list<array<string, mixed>>
      */
+    /**
+     * The one field a lab test falls back to when nobody defined any.
+     *
+     * WITHOUT THIS a test is orderable, billable and NOT REPORTABLE:
+     * `LabService::enterResults()` refuses a test with no fields, and by then
+     * the patient has paid. Neither route into the catalogue could supply them
+     * — `import()` reads only the CSV's columns, and the console had no input
+     * for them at all — so in practice every lab test reached the laboratory
+     * stuck, and the only way out was a direct API call.
+     *
+     * Free text, because a placeholder that invented a unit or a normal range
+     * would be a clinical claim nobody made. An administrator replaces it
+     * through "Set what a lab test reports", which swaps the set wholesale.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function defaultResultFields(): array
+    {
+        return [[
+            'field_name'  => 'Result',
+            'unit'        => null,
+            'normal_min'  => null,
+            'normal_max'  => null,
+            'result_type' => LabResultType::Text->value,
+        ]];
+    }
+
     private function resultFieldsFrom(array $input): array
     {
         $rows   = \is_array($input['fields'] ?? null) ? $input['fields'] : [];

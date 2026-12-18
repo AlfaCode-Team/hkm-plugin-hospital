@@ -147,21 +147,50 @@ final readonly class LabService implements LabServiceContract
             );
         }
 
-        $byId  = [];
+        // A FIELD HAS TO BE NAMEABLE BY SOMEONE STANDING AT THE BENCH.
+        // This used to take the field's UUID and nothing else, and the help
+        // text sent the technician to the RESULT SHEET to read it — but
+        // `resultSheet()` refuses until results exist, so the id could not be
+        // looked up before it was needed. It is matched three ways now:
+        // by id, by the field's name, and — when the test defines exactly one
+        // field, which is every test that took the default — by leaving the
+        // box empty.
+        $byId   = [];
+        $byName = [];
 
         foreach ($fields as $field) {
             $byId[(string) $field['id']] = $field;
+            $byName[mb_strtolower(trim((string) $field['field_name']))] = $field;
         }
+
+        $names = implode(', ', array_map(static fn (array $f): string => (string) $f['field_name'], $fields));
 
         $rows    = Input::rows($input, 'results', min: 1, max: 100);
         $entered = [];
 
         foreach ($rows as $i => $row) {
-            $fieldId = Input::uuid($row, 'field_id');
+            $ref = trim((string) ($row['field_id'] ?? ''));
 
-            if (!isset($byId[$fieldId])) {
-                throw Input::refuse('results', sprintf('Line %d refers to a field that is not part of this test.', $i + 1));
+            if ($ref === '' && \count($fields) === 1) {
+                $ref = (string) $fields[0]['id'];
             }
+
+            $fieldId = $byId[$ref]['id']
+                ?? $byName[mb_strtolower($ref)]['id']
+                ?? null;
+
+            if ($fieldId === null) {
+                throw Input::refuse('results', sprintf(
+                    // The refusal NAMES the choices, so the technician never
+                    // has to go and find them. That is the whole repair: an
+                    // error that answers its own question.
+                    'Line %d does not name a field of this test. This test reports: %s.',
+                    $i + 1,
+                    $names,
+                ));
+            }
+
+            $fieldId = (string) $fieldId;
 
             $value = trim((string) ($row['value'] ?? ''));
 

@@ -4,6 +4,55 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-18
+
+A hospital added a lab test called "Typhoid", ordered it, took the money and
+collected the sample — and the laboratory could not save the result:
+
+> The test 'Typhoid' has no result fields configured. An administrator must
+> add them before results can be entered.
+
+Three faults stacked up behind that one sentence, and the patient had already
+paid before any of them showed.
+
+### Fixed
+
+- **A lab test is reportable the moment it exists.** `create()` and `update()`
+  have always accepted a `fields` list, but no screen ever drew it and
+  `import()` never carried it at all — so by every route a hospital actually
+  uses, a lab test arrived with NO result fields, and `enterResults()` refuses
+  a test that has none. Reaching the laboratory and finding the test cannot be
+  reported was therefore the normal outcome, not an edge case, and the only way
+  out was a direct API call. A test created without fields now receives one
+  free-text field called `Result`, and a CSV import gives each test it INSERTS
+  the same. Free text deliberately: a placeholder unit or normal range would be
+  a clinical claim nobody made, and a wrong range flags a healthy result as
+  abnormal on a printed sheet. Only on insert, so a re-import of the same file
+  — which hospitals do, after fixing three rows — never resurrects a field an
+  administrator has since replaced.
+
+- **A result field can be named in words.** `enterResults()` matched a field by
+  its UUID and nothing else, and the console's help text sent the technician to
+  the RESULT SHEET to read those ids — but `resultSheet()` refuses until results
+  exist, so the id was unknowable at the only moment it was needed. The
+  reporter typed `RS002`; field ids are UUIDs and never looked like that. A
+  line is now matched three ways: by id, by the field's name (case and
+  surrounding spaces ignored), or — when the test reports exactly one thing,
+  which is every test that took the default — by leaving the reference empty.
+
+- **A refusal that answers its own question.** A line naming no field of the
+  test now comes back as "Line 2 does not name a field of this test. This test
+  reports: Haemoglobin, White cell count." A blank reference is still refused
+  when the test reports more than one thing, because guessing there would file
+  a haemoglobin under a white cell count.
+
+### Tests
+
+- `tests/Integration/LabResultFieldsTest.php` — seven tests covering the
+  default field on create and on import, that the default never displaces
+  fields an administrator gave, that a re-import does not resurrect it, and
+  result entry by name, by an empty reference, and the two refusals.
+
 ## [1.6.1] - 2026-12-18
 
 Found by driving the medication workflow through the console, which 1.6.0
