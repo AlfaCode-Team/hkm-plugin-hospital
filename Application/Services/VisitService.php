@@ -994,6 +994,16 @@ final readonly class VisitService implements VisitServiceContract
             }
         });
 
+        // The consultation is the visit's clinical centre, and 6's clearance
+        // hand-off hangs off it. The fallback's "Saving a consultation" does
+        // not say whether the doctor cleared the patient to the counter.
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username, 'consultation.saved',
+            'visit', $visitId,
+            ['closed' => $close],
+            $context->ip, $this->work->stampedNow(),
+        );
+
         return $this->show($context, $visitId);
     }
 
@@ -1358,6 +1368,25 @@ final readonly class VisitService implements VisitServiceContract
 
             return $id;
         });
+
+        // Named for the same reason as `lab.ordered` and `procedure.ordered`:
+        // all three are a clinician committing the patient to a charge, and
+        // all three are what somebody asks the trail about later. Without it
+        // `AuditFallback` still logs the request — route, user, IP and "act":
+        // "Prescribing" — but a bespoke line is queryable and says WHAT.
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username, 'prescription.written',
+            'prescription', $prescriptionId,
+            [
+                'visit_id'  => $visitId,
+                'medicines' => array_values(array_map(
+                    static fn (array $m): string => (string) $m['name'],
+                    $medicines,
+                )),
+                'lines' => \count($items),
+            ],
+            $context->ip, $this->work->stampedNow(),
+        );
 
         return $this->show($context, $visitId) + [
             'prescriptionId' => $prescriptionId,

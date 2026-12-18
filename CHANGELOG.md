@@ -4,6 +4,35 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-18
+
+Found by driving the medication workflow through the console, which 1.6.0
+shipped without anyone having run it end to end.
+
+### Added
+
+- **`prescription.written` and `consultation.saved`.** Writing a prescription
+  and saving a consultation were the last two clinical acts that posted a
+  notification with `tell()` and recorded no audit line of their own, so they
+  reached `AuditFallback` like the three 1.6.0 named. They now sit beside
+  `lab.ordered` and `procedure.ordered`, which is where a reader looking for
+  "what did this doctor commit the patient to" expects them.
+
+### Corrected
+
+- **1.6.0's notes overstated the audit finding, and this corrects the record.**
+  They described reaching `AuditFallback` as a defect that left the trail
+  saying nothing. It does not. `AuditFallback` is a deliberate safety net: it
+  guarantees no write goes unlogged, and the line it writes carries the branch,
+  the user, the IP, the route and the `UnitOfWork` prose for what the request
+  was attempting. **193 write methods across the module rely on it**, so it is
+  the normal path, not an oversight in five places.
+
+  What was actually missing from those five was a *specific, queryable action
+  name* — `lab.ordered` rather than `hms.visits.lab_orders.unnamed`. That is
+  worth having for the acts an audit is asked about later, and worth nothing
+  for the other 193. No audit data was ever lost.
+
 ## [1.6.0] - 2026-12-18
 
 The nine amendments filed as "FINAL HMS AMENDMENTS AND OUTSTANDING ISSUES",
