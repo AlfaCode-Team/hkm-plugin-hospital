@@ -3963,6 +3963,12 @@
             "default": "Red Sea Specialized Medical Service"
         },
         {
+            "key": "HMS_HOSPITAL_SHORT_NAME",
+            "type": "string",
+            "required": false,
+            "default": ""
+        },
+        {
             "key": "HMS_HOSPITAL_ADDRESS",
             "type": "string",
             "required": false

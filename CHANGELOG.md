@@ -34,6 +34,17 @@ Bills could not.
   `v.visit_no` and a count whose FROM is narrower than the page's reports a
   total the rows disagree with — the pager then offers a page that is empty.
 
+- **`hospital.short_name`**, what the hospital calls itself in two or three
+  words. The full name belongs on a receipt and an invoice, where it is a
+  legal identity; at the top of a 240px sidebar "Red Sea Specialized Medical
+  Service" wraps to three lines or is cut mid-word, which is why a console
+  showed the generic word "Hospital" there and every deployment looked like
+  the same one. `settings.hospital.short` carries it, falling back to the
+  full name rather than to a guess — a short form cut at the second space
+  gives "Red Sea" here and "Mulago National" somewhere else, and a name a
+  hospital did not choose is worse than a long one it did. Env fallback
+  `HMS_HOSPITAL_SHORT_NAME`.
+
 ## [1.8.0] - 2026-12-20
 
 The same fault the 1.7.0 release fixed in the laboratory, found again at the

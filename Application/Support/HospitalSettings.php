@@ -49,6 +49,7 @@ final readonly class HospitalSettings
      */
     public const array KEYS = [
         'hospital.name',
+        'hospital.short_name',
         'hospital.address',
         'hospital.phone',
         'hospital.logo',
@@ -95,6 +96,27 @@ final readonly class HospitalSettings
     public function hospitalName(): string
     {
         return $this->text('hospital.name', (string) (env('HMS_HOSPITAL_NAME') ?: 'Red Sea Specialized Medical Service'));
+    }
+
+    /**
+     * What the hospital calls itself in two or three words.
+     *
+     * The full name belongs on a receipt and on an invoice, where it is a
+     * legal identity: "Red Sea Specialized Medical Service". It does not
+     * belong at the top of a sidebar 240px wide, where it wraps to three
+     * lines or is cut mid-word — so a console showed the generic word
+     * "Hospital" instead, and every deployment looked like the same one.
+     *
+     * Falls back to the FULL name rather than to a guess. A short form
+     * derived by cutting at the second space gives "Red Sea" here and
+     * "Mulago National" somewhere else, and a name a hospital did not choose
+     * for itself is worse than a long one it did.
+     */
+    public function hospitalShortName(): string
+    {
+        $short = $this->text('hospital.short_name', (string) (env('HMS_HOSPITAL_SHORT_NAME') ?: ''));
+
+        return trim($short) !== '' ? trim($short) : $this->hospitalName();
     }
 
     public function hospitalAddress(): string
@@ -262,6 +284,7 @@ final readonly class HospitalSettings
         return [
             'hospital' => [
                 'name'    => $this->hospitalName(),
+                'short'   => $this->hospitalShortName(),
                 'address' => $this->hospitalAddress(),
                 'phone'   => $this->hospitalPhone(),
                 'logo'    => $this->logoPath(),
