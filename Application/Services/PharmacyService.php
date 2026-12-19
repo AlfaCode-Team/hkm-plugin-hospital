@@ -11,6 +11,7 @@ use Plugins\Hospital\Application\Context\HospitalContext;
 use Plugins\Hospital\Application\Context\WriteStamp;
 use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
+use Plugins\Hospital\Application\Support\MedicineLabel;
 use Plugins\Hospital\Application\Support\UnitOfWork;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\BillItemType;
@@ -299,6 +300,44 @@ final readonly class PharmacyService implements PharmacyServiceContract
         ];
     }
 
+    /**
+     * One prescription and its lines.
+     *
+     * VIEW, not All: this is reading, and the attendant who may see the
+     * pharmacy queue may see what is on the prescriptions in it. Dispensing
+     * still needs All, and still re-checks the bill — nothing here is a
+     * permission to hand medicine over.
+     *
+     * Branch-filtered the same way the queue is, so a prescription raised at
+     * another branch is "not found" rather than a row from somewhere else.
+     *
+     * The `balance` is sent so a screen can say WHY it may not dispense
+     * without asking the biller a second question. It is not a refusal: this
+     * endpoint answers for an unpaid prescription too, because seeing that it
+     * is unpaid is the point.
+     */
+    public function showPrescription(HospitalContext $context, string $prescriptionId): array
+    {
+        $context->assertCan('pos', AccessLevel::View);
+
+        $branch       = $context->branchFilterFor('pos');
+        $prescription = $this->orders->findPrescription($prescriptionId, $branch);
+
+        if ($prescription === null) {
+            throw new ServiceException('That prescription was not found.', layer: 'service.hospital.pharmacy', code: 404);
+        }
+
+        $bill    = $this->bills->findForVisit((string) $prescription['visit_id'], $branch);
+        $balance = $bill === null ? null : (int) $bill['balance'];
+
+        return [
+            'prescription' => $prescription,
+            'items'        => $this->orders->prescriptionItems($prescriptionId),
+            'paid'         => $balance !== null && $balance <= 0,
+            'balance'      => $balance,
+        ];
+    }
+
     public function queue(HospitalContext $context): array
     {
         $context->assertCan('pos', AccessLevel::View);
@@ -532,12 +571,7 @@ final readonly class PharmacyService implements PharmacyServiceContract
 
             $lines[] = [
                 'medicine_id' => $medicineId,
-                'description' => trim(sprintf(
-                    '%s %s %s',
-                    (string) $medicine['name'],
-                    (string) ($medicine['strength'] ?? ''),
-                    (string) ($medicine['form'] ?? ''),
-                )),
+                'description' => MedicineLabel::of($medicine),
                 'quantity'    => $quantity,
                 'unit_price'  => $unitPrice,
                 'line_total'  => $unitPrice * $quantity,

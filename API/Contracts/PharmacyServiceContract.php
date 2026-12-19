@@ -35,6 +35,26 @@ interface PharmacyServiceContract
      */
     public function dispense(HospitalContext $context, string $prescriptionId, array $input): array;
 
+    /**
+     * One prescription and its lines, read-only.
+     *
+     * The same shape {@see dispense()} returns, which is deliberate: a screen
+     * that renders the outcome of a dispensing can render the prescription it
+     * is about to dispense without learning a second shape.
+     *
+     * It exists because the lines are the only way to name one. Dispensing
+     * takes `items[]{item_id}`, and an item_id is a row id on a table the
+     * pharmacy never sees — so without this the attendant is asked to type an
+     * id nobody can know. The console's line picker reads this endpoint.
+     *
+     * `balance` is the visit bill's outstanding amount, in cents, and the
+     * reason a prescription can be looked at but not dispensed; null when the
+     * visit has no bill at all.
+     *
+     * @return array{prescription: array<string, mixed>, items: list<array<string, mixed>>, paid: bool, balance: int|null}
+     */
+    public function showPrescription(HospitalContext $context, string $prescriptionId): array;
+
     /** 4.1 step 7: the prescriptions waiting, with whether each has been paid. */
     public function queue(HospitalContext $context): array;
 

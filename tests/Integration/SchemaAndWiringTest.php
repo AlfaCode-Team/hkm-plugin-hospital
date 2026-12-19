@@ -173,7 +173,13 @@ final class SchemaAndWiringTest extends TestCase
         // 437 -> 439: GET /shifts/open-tills, so the `shift_id` picker can offer
         // tills that are actually extendable, and POST /print-log — PRN-4's
         // "every print is logged", which until now logged only lab results.
-        self::assertCount(439, $routes, 'the manifest no longer declares 439 routes');
+        // 439 -> 440: GET /prescriptions/{id}. Dispensing takes `items[]{item_id}`
+        // and an item_id is a row on `hms_prescription_items` — a table no read
+        // published, so the attendant was asked for an id no screen had shown
+        // them. `pos`/view, because reading what is on a prescription is not
+        // permission to hand it over; `dispense` still needs all and still
+        // re-checks the bill.
+        self::assertCount(440, $routes, 'the manifest no longer declares 440 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);

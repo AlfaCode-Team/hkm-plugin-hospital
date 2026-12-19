@@ -34,6 +34,11 @@ final class PharmacyController
         return Response::json($this->pharmacy->dispense(HospitalContext::fromRequest($request), $id, $request->all()));
     }
 
+    public function showPrescription(Request $request, string $id): Response
+    {
+        return Response::json($this->pharmacy->showPrescription(HospitalContext::fromRequest($request), $id));
+    }
+
     public function queue(Request $request): Response
     {
         return Response::json($this->pharmacy->queue(HospitalContext::fromRequest($request)));

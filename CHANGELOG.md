@@ -4,6 +4,42 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-20
+
+The same fault the 1.7.0 release fixed in the laboratory, found again at the
+pharmacy counter: a form asking for an id that no screen had ever shown.
+
+### Added
+
+- **`GET /prescriptions/{id}` — one prescription and its lines.** Dispensing
+  takes `items[]{item_id, quantity}`, where `item_id` is the id of a row on
+  `hms_prescription_items`. Nothing published those rows: `queue()` lists
+  prescriptions, not their lines, and the only call that returned the lines was
+  `dispense()` itself — *after* the medicine had been handed over. So an
+  attendant dispensing three of four lines was asked to type ids they could not
+  have seen, and a console had nothing to build a picker from.
+
+  The response is the shape `dispense()` already returns — `prescription` and
+  `items` — plus `paid` and `balance`. It is `pos`/view, not `all`: reading
+  what is on a prescription is not permission to hand it over, and `dispense`
+  still needs `all` and still re-checks the bill. It answers for an UNPAID
+  prescription, with the amount outstanding, because finding out that it is
+  unpaid is one of the things the attendant came to do. Branch-filtered like
+  the queue, so a prescription raised elsewhere is "not found" rather than a
+  row from another branch.
+
+### Fixed
+
+- **A medicine with no strength recorded had a hole in its name.** The label
+  snapshotted onto a prescription line and onto a counter-sale line was built,
+  in both services, as `trim(sprintf('%s %s %s', $name, $strength, $form))` —
+  and `trim` strips the ends, not the middle. A medicine with no strength, which
+  is most of them in a catalogue filled in a hurry, came out as `Coartem  tablet`
+  with two spaces: on the prescription, on the dispensing screen, and printed on
+  the receipt. Both copies now call one `MedicineLabel::of()`, which joins only
+  the parts that are there. Stored labels are snapshots and are not rewritten;
+  this is what gets written from now on.
+
 ## [1.7.0] - 2026-12-18
 
 A hospital added a lab test called "Typhoid", ordered it, took the money and

@@ -1,6 +1,6 @@
 {
     "name": "hospital",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "kernel": "^1.22.0",
     "solves": "hospital.operations",
     "type": "module",
@@ -532,6 +532,15 @@
                     "path": "/pharmacy/queue",
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\PharmacyController@queue",
                     "name": "hms.pharmacy.queue",
+                    "filters": [
+                        "hms.can:pos,view"
+                    ]
+                },
+                {
+                    "method": "GET",
+                    "path": "/prescriptions/{id:uuid}",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\PharmacyController@showPrescription",
+                    "name": "hms.pharmacy.prescription",
                     "filters": [
                         "hms.can:pos,view"
                     ]

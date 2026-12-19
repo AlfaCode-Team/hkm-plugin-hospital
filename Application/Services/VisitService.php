@@ -12,6 +12,7 @@ use Plugins\Hospital\Application\Context\HospitalContext;
 use Plugins\Hospital\Application\Context\WriteStamp;
 use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
+use Plugins\Hospital\Application\Support\MedicineLabel;
 use Plugins\Hospital\Application\Support\UnitOfWork;
 use Plugins\Hospital\Domain\Entities\Visit;
 use Plugins\Hospital\Domain\Services\VitalSigns;
@@ -1303,12 +1304,7 @@ final readonly class VisitService implements VisitServiceContract
                     'id'                 => $itemId,
                     'prescription_id'    => $id,
                     'medicine_id'        => $medicineId,
-                    'medicine_name'      => trim(sprintf(
-                        '%s %s %s',
-                        (string) $medicine['name'],
-                        (string) ($medicine['strength'] ?? ''),
-                        (string) ($medicine['form'] ?? ''),
-                    )),
+                    'medicine_name'      => MedicineLabel::of($medicine),
                     'quantity'           => $quantity,
                     'dose'               => Input::optionalString($item, 'dose', 64),
                     'frequency'          => Input::optionalString($item, 'frequency', 64),
