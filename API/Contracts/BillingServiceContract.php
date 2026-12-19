@@ -181,7 +181,11 @@ interface BillingServiceContract
     public function closeVisit(HospitalContext $context, string $visitId, array $input): array;
 
     /**
-     * @param  array<string, mixed> $filters  status, from, to, visit_id, patient_id, counter_only
+     * `q` matches the bill number, the patient's name as the bill snapshotted
+     * it, or the visit number — what a cashier has in hand. The two id
+     * filters want uuids and are for a screen that already holds one.
+     *
+     * @param  array<string, mixed> $filters  q, status, from, to, visit_id, patient_id, counter_only
      * @return array{data: list<array<string, mixed>>, page: int, perPage: int, total: int}
      */
     public function listBills(HospitalContext $context, array $filters): array;

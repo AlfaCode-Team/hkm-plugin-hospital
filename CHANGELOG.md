@@ -4,6 +4,36 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-20
+
+From the 20 December change requests: "Confirm the cashier role can search
+patients (and visits and bills) from every list." Patients and visits could.
+Bills could not.
+
+### Added
+
+- **`listBills()` takes `q`.** It took a `patient_id` and a `visit_id` and
+  nothing else — both uuids — so the only way to find a bill was to already be
+  holding the id of a record it hangs off. A cashier at the window has a
+  printed bill with a number on it, or a name said out loud, and neither
+  searched anything.
+
+  `q` matches the bill number, the patient's name AS THE BILL SNAPSHOTTED IT,
+  and the visit number. The snapshot is the right column rather than a
+  shortcut around a join: a bill should still be findable under the name it
+  was raised in after the patient record is corrected.
+
+  One placeholder per column, not one name used three times. SQLite accepts
+  the latter; MySQL and PostgreSQL, prepared natively — which is the default —
+  throw `SQLSTATE[HY093]: Invalid parameter number`.
+  `PatientRepository::search()` carries the same trap's post-mortem: it
+  shipped broken on every MySQL deployment and the SQLite suites passed
+  throughout.
+
+  The COUNT joins the visits table now too, because `q` can match
+  `v.visit_no` and a count whose FROM is narrower than the page's reports a
+  total the rows disagree with — the pager then offers a page that is empty.
+
 ## [1.8.0] - 2026-12-20
 
 The same fault the 1.7.0 release fixed in the laboratory, found again at the

@@ -434,13 +434,44 @@ final class BillingRepository extends HospitalRepository
     }
 
     /**
-     * @param  array<string, mixed> $filters  status, visit_id, patient_id, from, to, counter_only
+     * @param  array<string, mixed> $filters  q, status, visit_id, patient_id, from, to, counter_only
      * @return array{data: list<array<string, mixed>>, total: int}
      */
     public function search(?string $branchId, array $filters, int $limit, int $offset): array
     {
         return $this->guard('list bills', function () use ($branchId, $filters, $limit, $offset): array {
+            $dialect          = $this->dialect();
             [$where, $params] = $this->liveIn($branchId, 'b');
+
+            // ── FREE TEXT: the bill number, the patient, or the visit ──────
+            //
+            // A cashier is handed a printed bill, or a name, and neither was
+            // searchable: this endpoint took a patient_id and a visit_id, both
+            // uuids, so the only way to find a bill was to already know its
+            // record's id. `patient_name` is a SNAPSHOT column on the bill, so
+            // this needs no join — and it is the right column besides, since a
+            // bill should be findable under the name it was raised in even
+            // after the patient record is corrected.
+            //
+            // ONE PLACEHOLDER PER COLUMN. SQLite accepts a name reused three
+            // times; MySQL and PostgreSQL, prepared NATIVELY, throw
+            // `SQLSTATE[HY093]: Invalid parameter number`, and native prepares
+            // are the default. `PatientRepository::search()` documents the
+            // same trap in full — it shipped broken on MySQL for exactly this.
+            $term = trim((string) ($filters['q'] ?? ''));
+
+            if ($term !== '') {
+                $value   = $dialect->likeValue($term);
+                $clauses = [];
+
+                foreach (['b.bill_no', 'b.patient_name', 'v.visit_no'] as $i => $column) {
+                    $placeholder          = 'term' . $i;
+                    $params[$placeholder] = $value;
+                    $clauses[]            = $dialect->like($column, ':' . $placeholder);
+                }
+
+                $where .= ' AND (' . implode(' OR ', $clauses) . ')';
+            }
 
             if (($filters['status'] ?? '') !== '') {
                 $where           .= ' AND b.status = :status';
@@ -469,11 +500,16 @@ final class BillingRepository extends HospitalRepository
                 $params['to'] = $filters['to'] . ' 23:59:59';
             }
 
-            $total = $this->db->queryOne('SELECT COUNT(*) AS total FROM hms_bills b WHERE ' . $where, $params);
+            // The COUNT joins the visits table too. It did not need to before,
+            // and it does now: `q` can match `v.visit_no`, and a count whose
+            // FROM is narrower than the page's would report a total the rows
+            // disagree with — the pager would then offer a page that is empty.
+            $from = 'FROM hms_bills b LEFT JOIN hms_visits v ON v.id = b.visit_id';
+
+            $total = $this->db->queryOne('SELECT COUNT(*) AS total ' . $from . ' WHERE ' . $where, $params);
 
             $rows = $this->db->query(
-                'SELECT b.*, v.visit_no FROM hms_bills b'
-                . ' LEFT JOIN hms_visits v ON v.id = b.visit_id'
+                'SELECT b.*, v.visit_no ' . $from
                 . ' WHERE ' . $where . ' ORDER BY b.created_at DESC, b.rev DESC, b.id DESC'
                 . $this->dialect()->page($limit, $offset),
                 $params,

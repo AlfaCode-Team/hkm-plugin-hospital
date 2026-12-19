@@ -371,6 +371,9 @@ final readonly class BillingService implements BillingServiceContract
         $result = $this->bills->search(
             $context->branchFilterFor('billing'),
             [
+                // FR-9.1's screen is no use if the bill cannot be found: a
+                // cashier has a printed bill or a name, not a uuid.
+                'q'            => (string) ($filters['q'] ?? ''),
                 'status'       => $filters['status'] ?? '',
                 'visit_id'     => $filters['visit_id'] ?? null,
                 'patient_id'   => $filters['patient_id'] ?? null,
