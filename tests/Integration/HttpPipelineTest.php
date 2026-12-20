@@ -97,7 +97,7 @@ final class HttpPipelineTest extends TestCase
         self::assertSame(64, \strlen($token));
         self::assertSame(['cashier'], $body['user']['roles']);
 
-        // 3.2 gives a cashier `A` on patients.
+        // 3.2 gives a cashier `C` on patients, which reads the register.
         $allowed = $this->app->send('GET', '/api/hms/patients', [], $token);
 
         self::assertSame(200, $allowed->getStatusCode(), (string) $allowed->getContent());

@@ -71,5 +71,8 @@ interface AdminServiceContract
     /** 5.12: the in-app notices waiting for this person. */
     public function notifications(HospitalContext $context): array;
 
+    /** How many are unread, for the chip beside the Alerts row. */
+    public function unreadNotificationCount(HospitalContext $context): int;
+
     public function markNotificationRead(HospitalContext $context, string $id): void;
 }

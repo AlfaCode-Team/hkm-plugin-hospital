@@ -165,6 +165,41 @@ final class AuditRepository extends HospitalRepository
         });
     }
 
+    /**
+     * HOW MANY are unread, for the chip beside the menu row.
+     *
+     * The same WHERE as {@see unreadFor()} and deliberately not that method's
+     * `count()`: `unreadFor()` stops at 50 rows, so counting what it returns
+     * reports 50 for a desk with 300 waiting and, worse, reports it as a
+     * settled fact. It also reads every column of every row to arrive at one
+     * integer, on every page render of every open tab.
+     *
+     * @param  list<string> $roles  the signed-in user's roles
+     */
+    public function unreadCountFor(?string $branchId, string $userId, array $roles): int
+    {
+        return $this->guard('count notifications', function () use ($branchId, $userId, $roles): int {
+            [$where, $params] = $this->liveIn($branchId);
+
+            $audience     = ['audience_user_id = :me'];
+            $params['me'] = $userId;
+
+            if ($roles !== []) {
+                [$names, $roleParams] = self::inClause('role', $roles);
+                $audience[]           = 'audience_role IN (' . $names . ')';
+                $params              += $roleParams;
+            }
+
+            $row = $this->db->queryOne(
+                'SELECT COUNT(*) AS total FROM hms_notifications WHERE ' . $where
+                . ' AND read_at IS NULL AND (' . implode(' OR ', $audience) . ')',
+                $params,
+            );
+
+            return (int) ($row['total'] ?? 0);
+        });
+    }
+
     public function markRead(string $id, string $userId, string $now): int
     {
         return $this->guard('mark a notification read', fn(): int => $this->db->execute(

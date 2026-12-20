@@ -13,6 +13,7 @@ use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
 use Plugins\Hospital\Application\Support\MedicineLabel;
 use Plugins\Hospital\Application\Support\UnitOfWork;
+use Plugins\Hospital\Domain\Services\ReleaseGate;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\BillItemType;
 use Plugins\Hospital\Domain\ValueObjects\CatalogKind;
@@ -183,14 +184,39 @@ final readonly class PharmacyService implements PharmacyServiceContract
 
         // 4.1 step 7: "After payment the pharmacy attendant sees the paid
         // prescription and dispenses."
+        //
+        // ── NOT "PAID", RELEASED ──────────────────────────────────────────
+        // This was `balance > 0` and nothing else, so a patient who paid
+        // 30,000 of a 50,000 bill had paid for nothing: the medicines stayed
+        // behind the counter until the last shilling arrived. "The lab,
+        // pharmacy or nurse should be released once a set deposit is paid, or
+        // when an administrator approves it."
+        //
+        // {@see ReleaseGate} is the one place that decides, for the same
+        // question asked at the laboratory and on both queues. At the default
+        // of 100 per cent it refuses exactly what this line refused.
         $bill = $this->bills->findForVisit((string) $prescription['visit_id'], $branch);
 
-        if ($bill === null || (int) $bill['balance'] > 0) {
+        $decision = ReleaseGate::decide(
+            $bill,
+            HospitalSettings::load($this->settingsRepository, $context->branchId)->depositReleasePercent(),
+        );
+
+        if (!$decision->allowed) {
             throw new ServiceException(
-                sprintf(
-                    'This prescription has not been paid for%s. Send the patient to the cashier first.',
-                    $bill === null ? '' : sprintf(' (%s outstanding)', Money::of((int) $bill['balance'])->format()),
-                ),
+                match ($decision->because) {
+                    'no_bill' => 'This prescription has not been billed yet. Send the patient to the cashier first.',
+                    'voided'  => 'That bill was voided. Raise a new one before dispensing.',
+                    // The SHORTFALL, not the balance: what must be paid to get
+                    // the medicines out, which on a deposit policy is less than
+                    // what the patient will still owe. Telling somebody who may
+                    // leave owing 40,000 to pay 40,000 is the mistake this
+                    // sentence is written to avoid.
+                    default   => sprintf(
+                        'This prescription is not released yet — %s still to pay. Send the patient to the cashier first.',
+                        Money::of($decision->shortfall)->format(),
+                    ),
+                },
                 layer: 'service.hospital.pharmacy',
                 code:  402,
             );
@@ -330,11 +356,25 @@ final readonly class PharmacyService implements PharmacyServiceContract
         $bill    = $this->bills->findForVisit((string) $prescription['visit_id'], $branch);
         $balance = $bill === null ? null : (int) $bill['balance'];
 
+        $decision = ReleaseGate::decide(
+            $bill,
+            HospitalSettings::load($this->settingsRepository, $context->branchId)->depositReleasePercent(),
+        );
+
         return [
             'prescription' => $prescription,
             'items'        => $this->orders->prescriptionItems($prescriptionId),
+            // `paid` is kept to the letter: the bill is SETTLED. It is not the
+            // same question as "may this be dispensed" any more, and a field
+            // that quietly changed meaning would be worse than a new one.
             'paid'         => $balance !== null && $balance <= 0,
             'balance'      => $balance,
+            // Whether `dispense()` will accept, and what would make it accept.
+            // Sent so the screen can say so BEFORE somebody counts out tablets
+            // and then meets a 402.
+            'released'     => $decision->allowed,
+            'releasedBy'   => $decision->because,
+            'shortfall'    => $decision->shortfall,
         ];
     }
 
@@ -342,7 +382,36 @@ final readonly class PharmacyService implements PharmacyServiceContract
     {
         $context->assertCan('pos', AccessLevel::View);
 
-        return $this->orders->pharmacyQueue($context->branchFilterFor('pos'));
+        $percent = HospitalSettings::load($this->settingsRepository, $context->branchId)
+            ->depositReleasePercent();
+
+        // The same one word the lab queue carries, for the same reason: the
+        // clearance notification is a moment and a queue is a screen. See
+        // `LabService::queue()`.
+        return array_map(static function (array $row) use ($percent): array {
+            $bill = $row['bill_id'] === null ? null : [
+                'status'      => $row['bill_status'] ?? '',
+                'total'       => $row['bill_total'] ?? 0,
+                'paid'        => $row['bill_paid'] ?? 0,
+                'balance'     => $row['balance'] ?? 0,
+                'released_at' => $row['bill_released_at'] ?? null,
+            ];
+
+            $decision = ReleaseGate::decide($bill, $percent);
+
+            $row['feeState'] = match (true) {
+                $bill === null                => 'unknown',
+                $decision->because === 'paid' => 'paid',
+                $decision->allowed            => $decision->because,
+                default                       => 'unpaid',
+            };
+
+            $row['feeShortfall'] = $decision->shortfall;
+
+            unset($row['bill_total'], $row['bill_paid'], $row['bill_released_at']);
+
+            return $row;
+        }, $this->orders->pharmacyQueue($context->branchFilterFor('pos')));
     }
 
     public function searchMedicines(HospitalContext $context, array $filters): array

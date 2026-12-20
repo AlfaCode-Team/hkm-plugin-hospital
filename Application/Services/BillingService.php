@@ -13,6 +13,7 @@ use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
 use Plugins\Hospital\Application\Support\UnitOfWork;
 use Plugins\Hospital\Domain\Services\BillMath;
+use Plugins\Hospital\Domain\Services\ReleaseGate;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\ApprovalAction;
 use Plugins\Hospital\Domain\ValueObjects\Money;
@@ -323,7 +324,12 @@ final readonly class BillingService implements BillingServiceContract
             // after the commit there is no `WriteStamp` to write with, and a
             // notification without a revision never leaves the branch — the
             // defect {@see AuditTrail} exists to document.
-            $this->announceClearance($billId, $context->branchFilterFor('billing'), $stamp);
+            $this->announceClearance(
+                $billId,
+                $context->branchFilterFor('billing'),
+                $stamp,
+                HospitalSettings::load($this->settingsRepository, $context->branchId)->depositReleasePercent(),
+            );
 
             return $id;
         });
@@ -538,6 +544,90 @@ final readonly class BillingService implements BillingServiceContract
             'bill', $billId, ['reason' => $reason, 'total' => $bill['total'], 'paid' => $bill['paid']],
             $context->ip, $this->work->stampedNow(),
         );
+    }
+
+    /**
+     * Let the work go ahead on a bill that is still owed.
+     *
+     * ── WHY THIS IS AN `admin` ACT AND NOT A `billing` ONE ──────────────────
+     * "The lab, pharmacy or nurse should be released once a set deposit is
+     * paid, OR WHEN AN ADMINISTRATOR APPROVES IT."
+     *
+     * Every other write in this service is gated on `billing`, and a cashier
+     * holds `A` there — they take the money, so they must. That is exactly why
+     * this one is not: a release the cashier at the window can grant herself is
+     * not an administrator approving anything, it is the deposit policy with an
+     * opt-out. `admin` is held by the owner and the administrator and by nobody
+     * else ({@see PermissionMatrix}), which is what the sentence asks for.
+     *
+     * ── WHAT IT DOES *NOT* DO ──────────────────────────────────────────────
+     * It does not move money. The bill keeps its total, its payments and its
+     * balance, and the patient still owes exactly what they owed — "the bill
+     * stays open with the balance owing and who owes it". {@see writeOff()} is
+     * the other thing, and it is deliberately far harder: it needs the
+     * approvals desk, and it records a payment that clears the debt.
+     *
+     * The reason is required and kept. An administrator saying "treat this
+     * patient now" is a decision somebody will be asked about — at a month end,
+     * or by the patient's family — and the three columns are the answer.
+     *
+     * @param  array<string, mixed> $input  reason
+     * @return array<string, mixed>
+     */
+    public function release(HospitalContext $context, string $billId, array $input): array
+    {
+        $context->assertCan('admin', AccessLevel::All);
+
+        $bill = $this->requireBill($context, $billId);
+
+        if ((string) $bill['status'] === 'voided') {
+            throw Input::refuse('bill_id', 'That bill was voided. Raise a new one instead.');
+        }
+
+        if ((int) $bill['balance'] <= 0) {
+            // Not an error worth a stack trace, but worth refusing: releasing a
+            // settled bill records an authorisation for a decision nobody had
+            // to take, and it would sit in the audit log looking like one.
+            throw Input::refuse('bill_id', 'That bill is settled, so there is nothing to release.');
+        }
+
+        if (trim((string) ($bill['released_at'] ?? '')) !== '') {
+            throw Input::refuse('bill_id', 'That bill has already been released.');
+        }
+
+        $reason = Input::reason($input);
+
+        $this->work->write($context, 'Releasing a bill', function (WriteStamp $stamp) use ($context, $billId, $reason): void {
+            $this->bills->update($billId, [
+                'released_at'    => $stamp->at,
+                'released_by'    => $context->userId === '' ? null : $context->userId,
+                'release_reason' => mb_substr($reason, 0, 255),
+            ], $stamp);
+
+            // The departments that were waiting on the money, told by the one
+            // method that knows which of them have work still waiting and how
+            // to say why. Inside the transaction and after the update, for the
+            // reason the payment hand-off is: a notification written without a
+            // revision never leaves the branch.
+            $this->announceClearance(
+                $billId,
+                $context->branchFilterFor('billing'),
+                $stamp,
+                HospitalSettings::load($this->settingsRepository, $context->branchId)->depositReleasePercent(),
+            );
+        });
+
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username, 'bill.released',
+            'bill', $billId,
+            [
+                'balance' => (int) $bill['balance'],
+                'reason'  => $reason,
+            ],
+            $context->ip, $this->work->stampedNow(),
+        );
+
+        return $this->show($context, $billId);
     }
 
     public function writeOff(HospitalContext $context, string $billId, array $input): array
@@ -821,16 +911,47 @@ final readonly class BillingService implements BillingServiceContract
      * to lose money. `AuditTrail::tell()` already swallows its own writes; this
      * guards the three reads in front of them.
      */
-    private function announceClearance(string $billId, ?string $branchId, WriteStamp $stamp): void
-    {
+    private function announceClearance(
+        string $billId,
+        ?string $branchId,
+        WriteStamp $stamp,
+        int $percent = ReleaseGate::DEFAULT_PERCENT,
+    ): void {
         try {
             $bill = $this->bills->find($billId, $branchId);
 
             // A counter sale has no visit, so there is nothing to hand off: the
             // customer walked away with the medicine at the till.
-            if ($bill === null || (int) $bill['balance'] > 0 || ($bill['visit_id'] ?? null) === null) {
+            if ($bill === null || ($bill['visit_id'] ?? null) === null) {
                 return;
             }
+
+            // ── THE SAME RULE THE GATES USE, NOT A SECOND COPY OF IT ───────
+            // This asked `balance > 0`, which was right while that was also
+            // what the pharmacy asked. Now that a deposit releases the work,
+            // a payment that CROSSES the deposit would have released the lab
+            // and the pharmacy and told neither — a hand-off nobody hears is
+            // the thing this method exists to prevent.
+            $decision = ReleaseGate::decide($bill, $percent);
+
+            if (!$decision->allowed) {
+                return;
+            }
+
+            // What the notification says about the money, in one sentence, so
+            // an attendant knows whether a balance is still expected at the
+            // window. The three grounds are `ReleaseDecision`'s own words.
+            $money = match ($decision->because) {
+                'paid'     => 'The bill is settled.',
+                'approved' => sprintf(
+                    'Released by an administrator with %s still owing.',
+                    Money::of((int) $bill['balance'])->format(),
+                ),
+                default    => sprintf(
+                    'The deposit is paid; %s still owing.',
+                    Money::of((int) $bill['balance'])->format(),
+                ),
+            };
 
             $visitId = (string) $bill['visit_id'];
             $patient = (string) ($bill['patient_name'] ?? '');
@@ -848,12 +969,13 @@ final readonly class BillingService implements BillingServiceContract
                     $stamp,
                     role:     Role::Lab->value,
                     kind:     'lab.cleared_for_collection',
-                    title:    sprintf('Paid — ready for the lab: %s', $patient),
+                    title:    sprintf('Ready for the lab: %s', $patient),
                     body:     sprintf(
-                        '%d test%s on visit %s. The bill is settled.',
+                        '%d test%s on visit %s. %s',
                         $tests,
                         $tests === 1 ? '' : 's',
                         $visitNo,
+                        $money,
                     ),
                     entity:   'visit',
                     entityId: $visitId,
@@ -867,8 +989,8 @@ final readonly class BillingService implements BillingServiceContract
                     $stamp,
                     role:     Role::Pharmacy->value,
                     kind:     'prescription.cleared_for_dispensing',
-                    title:    sprintf('Paid — ready to dispense: %s', $patient),
-                    body:     sprintf('Visit %s. The bill is settled.', $visitNo),
+                    title:    sprintf('Ready to dispense: %s', $patient),
+                    body:     sprintf('Visit %s. %s', $visitNo, $money),
                     entity:   'visit',
                     entityId: $visitId,
                 );
@@ -885,12 +1007,13 @@ final readonly class BillingService implements BillingServiceContract
                     $stamp,
                     role:     Role::Nurse->value,
                     kind:     'procedure.cleared_to_perform',
-                    title:    sprintf('Paid — procedure can go ahead: %s', $patient),
+                    title:    sprintf('Procedure can go ahead: %s', $patient),
                     body:     sprintf(
-                        '%d procedure%s on visit %s. The bill is settled.',
+                        '%d procedure%s on visit %s. %s',
                         $procedures,
                         $procedures === 1 ? '' : 's',
                         $visitNo,
+                        $money,
                     ),
                     entity:   'visit',
                     entityId: $visitId,

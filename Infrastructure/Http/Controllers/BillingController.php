@@ -64,6 +64,11 @@ final class BillingController
         return Response::json($this->billing->writeOff(HospitalContext::fromRequest($request), $id, $request->all()));
     }
 
+    public function release(Request $request, string $id): Response
+    {
+        return Response::json($this->billing->release(HospitalContext::fromRequest($request), $id, $request->all()));
+    }
+
     public function voidPayment(Request $request, string $id): Response
     {
         $this->billing->voidPayment(HospitalContext::fromRequest($request), $id, $request->all());

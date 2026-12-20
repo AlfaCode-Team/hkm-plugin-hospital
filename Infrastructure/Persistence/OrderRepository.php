@@ -57,7 +57,14 @@ final class OrderRepository extends HospitalRepository
             // unknown and not as settled.
             $rows = $this->db->query(
                 'SELECT o.*, p.patient_no, p.full_name AS patient_name, p.sex, p.age_years, v.visit_no,'
-                . ' b.id AS bill_id, b.status AS bill_status, b.balance'
+                // `total`, `paid` and `released_at` ride along with the balance
+                // because the balance alone can no longer answer the question —
+                // see `ReleaseGate`, which reads a deposit as a fraction of the
+                // total and an approval as an instant. The service strips the
+                // three again once it has the verdict, so the row a screen sees
+                // gains one word rather than three columns of arithmetic.
+                . ' b.id AS bill_id, b.status AS bill_status, b.balance,'
+                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at'
                 . ' FROM hms_lab_orders o'
                 . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
@@ -340,7 +347,10 @@ final class OrderRepository extends HospitalRepository
 
             $rows = $this->db->query(
                 'SELECT pr.*, p.patient_no, p.full_name AS patient_name, v.visit_no, v.status AS visit_status,'
-                . ' b.id AS bill_id, b.status AS bill_status, b.balance'
+                // See `labQueue()` above: the deposit rule needs the total and
+                // what has been paid, not just what is left.
+                . ' b.id AS bill_id, b.status AS bill_status, b.balance,'
+                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at'
                 . ' FROM hms_prescriptions pr'
                 . ' INNER JOIN hms_patients p ON p.id = pr.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = pr.visit_id'

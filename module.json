@@ -116,7 +116,7 @@
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\PatientController@store",
                     "name": "hms.patients.store",
                     "filters": [
-                        "hms.can:patients,all"
+                        "hms.can:patients,create"
                     ]
                 },
                 {
@@ -134,7 +134,7 @@
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\PatientController@update",
                     "name": "hms.patients.update",
                     "filters": [
-                        "hms.can:patients,all"
+                        "hms.can:patients,create"
                     ]
                 },
                 {
@@ -1932,6 +1932,15 @@
                     "name": "hms.bills.write_off",
                     "filters": [
                         "hms.can:billing,all"
+                    ]
+                },
+                {
+                    "method": "POST",
+                    "path": "/bills/{id:uuid}/release",
+                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\BillingController@release",
+                    "name": "hms.bills.release",
+                    "filters": [
+                        "hms.can:admin,all"
                     ]
                 },
                 {
@@ -3984,6 +3993,12 @@
             "required": false
         },
         {
+            "key": "HMS_THEME",
+            "type": "string",
+            "required": false,
+            "default": "slate"
+        },
+        {
             "key": "HMS_RECEIPT_FOOTER",
             "type": "string",
             "required": false,
@@ -4036,6 +4051,12 @@
             "type": "int",
             "required": false,
             "default": 14
+        },
+        {
+            "key": "HMS_DEPOSIT_RELEASE_PERCENT",
+            "type": "int",
+            "required": false,
+            "default": 100
         },
         {
             "key": "HMS_DOCTOR_SCOPED_QUEUE",

@@ -256,4 +256,81 @@ final class PrivacyAndMergeTest extends TestCase
 
         $this->hms->patients()->merge($this->admin, $pair['keep'], ['merge_id' => $pair['dupe']]);
     }
+
+    // ── "Add means create but not undo" ──────────────────────────────────────
+    //
+    // The December change request asked for every role to be read back against
+    // the matrix so that none of them can do more than its letter allows. On
+    // `patients` the front desk was 'A', which is everything: it could merge
+    // two records and decide who may see a person. It is 'C' now, and these
+    // four tests are the line between the two halves of that row.
+
+    public function test_the_desk_registers_and_corrects(): void
+    {
+        $id = $this->patient('Desk Registered');
+
+        $corrected = $this->hms->patients()->update($this->cashier, $id, ['phone' => '0772000111']);
+
+        self::assertSame('0772000111', (string) $corrected['phone']);
+    }
+
+    public function test_the_desk_may_not_merge_two_records(): void
+    {
+        $pair = $this->duplicatePair();
+        $this->approve(ApprovalAction::MergePatients, $this->cashier, $pair['dupe']);
+
+        // Even WITH the approval: the approval answers "may this merge happen",
+        // the matrix answers "may this person be the one to do it".
+        $this->expectExceptionMessageMatches('/does not allow this \(patients\)/');
+
+        $this->hms->patients()->merge($this->cashier, $pair['keep'], [
+            'merge_id' => $pair['dupe'], 'reason' => 'Same person, typed twice.',
+        ]);
+    }
+
+    public function test_the_desk_may_not_decide_who_is_private(): void
+    {
+        $id = $this->patient('Senior Official');
+
+        $this->expectExceptionMessageMatches('/does not allow this \(patients\)/');
+
+        $this->hms->patients()->setPrivate($this->cashier, $id, [
+            'private' => true, 'reason' => 'Asked for it at the desk.',
+        ]);
+    }
+
+    public function test_the_desk_may_not_take_an_allergy_off_a_record(): void
+    {
+        $id = $this->patient('Allergic Patient');
+
+        $allergy = $this->hms->clinical()->recordAllergy($this->admin, $id, [
+            'substance' => 'Penicillin', 'severity' => 'severe',
+        ]);
+
+        $this->expectExceptionMessageMatches('/does not allow this \(patients\)/');
+
+        $this->hms->clinical()->removeAllergy($this->cashier, (string) $allergy['id'], [
+            'reason' => 'Patient says it was a mistake.',
+        ]);
+    }
+
+    public function test_the_records_office_still_holds_the_undo(): void
+    {
+        $records = $this->hms->user('kiggundu', [Role::Records]);
+        $pair    = $this->duplicatePair();
+
+        $this->approve(ApprovalAction::MergePatients, $records, $pair['dupe']);
+
+        $merged = $this->hms->patients()->merge($records, $pair['keep'], [
+            'merge_id' => $pair['dupe'], 'reason' => 'One person, two files.',
+        ]);
+
+        self::assertGreaterThan(0, array_sum($merged['merged']));
+
+        $dupe = $this->hms->rows(
+            'SELECT merged_into_id FROM hms_patients WHERE id = :p', ['p' => $pair['dupe']],
+        )[0];
+
+        self::assertSame($pair['keep'], (string) $dupe['merged_into_id']);
+    }
 }

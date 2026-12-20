@@ -179,7 +179,10 @@ final class SchemaAndWiringTest extends TestCase
         // them. `pos`/view, because reading what is on a prescription is not
         // permission to hand it over; `dispense` still needs all and still
         // re-checks the bill.
-        self::assertCount(440, $routes, 'the manifest no longer declares 440 routes');
+        // 440 -> 441: POST /bills/{id}/release. A part-paid bill may be worked
+        // on once a deposit is in or an administrator says so, and the approval
+        // is a write somebody has to be able to make.
+        self::assertCount(441, $routes, 'the manifest no longer declares 441 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);

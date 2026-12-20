@@ -166,7 +166,11 @@ final readonly class PatientService implements PatientServiceContract
 
     public function register(HospitalContext $context, array $input): array
     {
-        $context->assertCan('patients', AccessLevel::All);
+        // CREATE, not All. Registering somebody is the "Add" of the matrix —
+        // it brings a record into being and takes nothing away, so it sits at
+        // the level the matrix names for creating. Merging, privacy and
+        // removing an allergy warning stay at All, below.
+        $context->assertCan('patients', AccessLevel::Create);
 
         if ($context->branchId === null) {
             // 6.3 cannot mint a number without a branch, and 2.3 says every
@@ -212,7 +216,11 @@ final readonly class PatientService implements PatientServiceContract
 
     public function update(HospitalContext $context, string $id, array $changes): array
     {
-        $context->assertCan('patients', AccessLevel::All);
+        // CREATE, which the matrix spells "create/edit". Correcting a phone
+        // number or a spelling is the other half of the desk's job, and every
+        // change is stamped with who made it and kept in the record's history,
+        // so nothing here is an undo.
+        $context->assertCan('patients', AccessLevel::Create);
 
         $before  = $this->require($context, $id);
         $columns = $this->columnsFrom($changes, required: false);

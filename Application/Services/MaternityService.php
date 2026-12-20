@@ -866,14 +866,18 @@ final readonly class MaternityService implements MaternityServiceContract
 
             // The newborn becomes a patient here, inside this transaction.
             //
-            // PatientService::register is gated on `patients` ALL, which the
+            // PatientService::register is gated on `patients` CREATE, which the
             // matrix does not give a midwife, a nurse or a doctor (they read
             // patients). Registering the baby is part of the birth, and the birth
             // is already gated on `maternity`, so the patient write is lent exactly
             // the level it needs, for this call only, at the scope the person already
             // has. The context is copied; nothing about the person's own rights changes.
+            //
+            // CREATE and not All: what is lent is the right to bring a record
+            // into being, never the right to merge one away or to take an
+            // allergy warning off it.
             $babyContext = $context->withGrants(array_merge($context->grants, [
-                'patients' => AccessLevel::All,
+                'patients' => AccessLevel::Create,
             ]));
 
             $motherName = (string) $mother['full_name'];

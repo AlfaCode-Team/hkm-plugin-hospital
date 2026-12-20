@@ -30,7 +30,8 @@ final class PermissionMatrixTest extends TestCase
             ['doctor', 'lab', 'create'],      // orders tests, does not enter results
             ['lab', 'lab', 'all'],
             ['lab', 'vitals', ''],            // no business in triage's record
-            ['cashier', 'patients', 'all'],
+            ['cashier', 'patients', 'create'],  // registers and corrects, may NOT merge
+            ['records', 'patients', 'all'],      // the office that undoes
             ['cashier', 'pos', 'create'],     // may sell, may NOT void
             ['pharmacy', 'pos', 'all'],
             ['pharmacy', 'stock', 'all'],

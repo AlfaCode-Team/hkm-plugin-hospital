@@ -32,8 +32,29 @@ final class PermissionMatrix
      */
     private const array MATRIX = [
         // ── The eight roles of SRS 3.1 ──────────────────────────────────────
+        //
+        // THE DESK REGISTERS AND CORRECTS; THE RECORDS OFFICE UNDOES.
+        //
+        // `cashier` was 'A' here until December 2026, which made the front desk
+        // able to MERGE two records and to mark a patient private — two acts
+        // that decide which file survives and who may see a person at all.
+        // Neither is desk work, and the December change request asked for the
+        // row to be read back against what each letter means: "Add means create
+        // but not undo."
+        //
+        // So the desk is 'C': register somebody, correct what was typed, send
+        // them a text. Merging, privacy and taking an allergy warning off a
+        // record are 'A', which the records office and the two administrative
+        // accounts hold. Nothing the desk does all day moved.
+        //
+        // This is also the row that the complaint "a nurse appeared able to
+        // delete patient records" was written about. The nurse could not: every
+        // clinical role is 'V' here and there is no delete route for a patient
+        // in the module at all. What the nurse SAW was a row button the console
+        // drew on a screen that declared no actions of its own — fixed in the
+        // declaration tables, not here.
         'patients'      => [
-            'owner' => 'A', 'admin' => 'A', 'cashier' => 'A', 'triage' => 'V', 'nurse' => 'V',
+            'owner' => 'A', 'admin' => 'A', 'cashier' => 'C', 'triage' => 'V', 'nurse' => 'V',
             'doctor' => 'V', 'lab' => 'V', 'pharmacy' => 'V',
             'radiographer' => 'V', 'midwife' => 'V', 'theatre' => 'V', 'bloodbank' => 'V', 'records' => 'A',
         ],

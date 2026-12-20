@@ -565,6 +565,23 @@ final readonly class AdminService implements AdminServiceContract
         );
     }
 
+    /**
+     * How many of those are waiting, for the chip beside the menu row.
+     *
+     * Ungated for the same reason {@see notifications()} is, and answering the
+     * same query — a count rather than the rows, because this is asked on
+     * every page render and polled from every open tab, and because the rows
+     * stop at fifty.
+     */
+    public function unreadNotificationCount(HospitalContext $context): int
+    {
+        return $this->audit->unreadCountFor(
+            $context->branchId,
+            $context->userId,
+            array_map(static fn(Role $r): string => $r->value, $context->roles),
+        );
+    }
+
     public function markNotificationRead(HospitalContext $context, string $id): void
     {
         $this->audit->markRead($id, $context->userId, $this->work->stampedNow());

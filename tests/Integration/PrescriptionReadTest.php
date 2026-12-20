@@ -152,11 +152,19 @@ final class PrescriptionReadTest extends TestCase
 
         // Reading it is not permission to dispense it: that is still refused,
         // by the bill, exactly as before.
+        //
+        // The sentence changed with part payments — "not been paid for" became
+        // "not released yet", because at a deposit policy those stop being the
+        // same thing and the first one would be a lie on a bill that has had
+        // money against it. The REFUSAL did not change: at the shipped default
+        // of 100 per cent this is refused for exactly the balance it always
+        // was. See `ReleaseGateTest` and `PartPaymentReleaseTest`.
         try {
             $this->hms->pharmacy()->dispense($this->pharmacy, $prescriptionId, []);
             self::fail('an unpaid prescription was dispensed');
         } catch (\Throwable $e) {
-            self::assertStringContainsString('not been paid', $e->getMessage());
+            self::assertStringContainsString('not released yet', $e->getMessage());
+            self::assertStringContainsString('still to pay', $e->getMessage());
         }
     }
 

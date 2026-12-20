@@ -194,6 +194,12 @@ final readonly class AuditTrail
         return $this->audit->unreadFor($branchId, $userId, $roles, $limit);
     }
 
+    /** @param list<string> $roles */
+    public function unreadCountFor(?string $branchId, string $userId, array $roles): int
+    {
+        return $this->audit->unreadCountFor($branchId, $userId, $roles);
+    }
+
     public function markRead(string $id, string $userId, string $now): int
     {
         return $this->audit->markRead($id, $userId, $now);

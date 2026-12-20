@@ -12,6 +12,7 @@ use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
 use Plugins\Hospital\Application\Support\UnitOfWork;
 use Plugins\Hospital\Domain\Services\ReferenceRange;
+use Plugins\Hospital\Domain\Services\ReleaseGate;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\Role;
 use Plugins\Hospital\Domain\ValueObjects\Uuid;
@@ -65,7 +66,10 @@ final readonly class LabService implements LabServiceContract
             ? ['ordered', 'collected']     // the work still to do
             : [Input::oneOf($filters, 'status', ['ordered', 'collected', 'done'])];
 
-        return array_map(static function (array $row): array {
+        $percent = HospitalSettings::load($this->settingsRepository, $context->branchId)
+            ->depositReleasePercent();
+
+        return array_map(static function (array $row) use ($percent): array {
             // WHETHER THIS TEST HAS BEEN PAID FOR, said in one word on the row.
             //
             // "After payment and cashier clearance, automatically notify the
@@ -79,13 +83,34 @@ final readonly class LabService implements LabServiceContract
             // either way: "paid" would send an attendant to work nobody has
             // been charged for, and "unpaid" would hold up a test that was
             // never going to be billed.
-            $balance = $row['balance'] ?? null;
+            $bill = $row['bill_id'] === null ? null : [
+                'status'      => $row['bill_status'] ?? '',
+                'total'       => $row['bill_total'] ?? 0,
+                'paid'        => $row['bill_paid'] ?? 0,
+                'balance'     => $row['balance'] ?? 0,
+                'released_at' => $row['bill_released_at'] ?? null,
+            ];
 
+            $decision = ReleaseGate::decide($bill, $percent);
+
+            // The same four words as before plus two, and the two are the point
+            // of the change: `deposit` says the hospital's deposit has been
+            // met, `released` says an administrator said so anyway. A lab
+            // attendant reads one word and knows whether to pick up the sample.
             $row['feeState'] = match (true) {
-                $balance === null => 'unknown',
-                (int) $balance <= 0 => 'paid',
-                default => 'unpaid',
+                $bill === null              => 'unknown',
+                $decision->because === 'paid' => 'paid',
+                $decision->allowed          => $decision->because,   // deposit | approved
+                default                     => 'unpaid',
             };
+
+            // What would have to be paid to release it — never the whole
+            // balance. See `ReleaseDecision::$shortfall`.
+            $row['feeShortfall'] = $decision->shortfall;
+
+            // The raw material goes back out of the row: a screen asked for one
+            // word, not for the bill's arithmetic a second time.
+            unset($row['bill_total'], $row['bill_paid'], $row['bill_released_at']);
 
             return $row;
         }, $this->orders->labQueue($context->branchFilterFor('lab'), $statuses));
@@ -379,10 +404,15 @@ final readonly class LabService implements LabServiceContract
     /**
      * Has the test been paid for?
      *
-     * Judged on the VISIT'S BILL being settled, not on the individual line:
-     * money is taken against a bill, not against a line, so there is no way to
-     * say which of five charges a part payment covered. "The bill is clear" is
-     * the only answer that is true.
+     * Judged on the VISIT'S BILL, not on the individual line: money is taken
+     * against a bill, not against a line, so there is no way to say which of
+     * five charges a part payment covered. The bill as a whole is the only
+     * thing there is an answer about.
+     *
+     * "Settled" is no longer the same as "released" — a deposit or an
+     * administrator's approval releases the work on a bill that is still open.
+     * {@see ReleaseGate} is the one place that decides, and the laboratory, the
+     * pharmacy and this method's own queue all ask it the same way.
      *
      * @param array<string, mixed> $order
      */
@@ -390,7 +420,10 @@ final readonly class LabService implements LabServiceContract
     {
         $bill = $this->bills->findForVisit((string) $order['visit_id'], $context->branchFilterFor('lab'));
 
-        return $bill !== null && (int) $bill['balance'] <= 0 && $bill['status'] !== 'voided';
+        return ReleaseGate::decide(
+            $bill,
+            HospitalSettings::load($this->settingsRepository, $context->branchId)->depositReleasePercent(),
+        )->allowed;
     }
 
     /** @return array<string, mixed> */

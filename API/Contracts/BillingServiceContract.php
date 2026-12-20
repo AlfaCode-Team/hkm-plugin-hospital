@@ -162,6 +162,29 @@ interface BillingServiceContract
     public function writeOff(HospitalContext $context, string $billId, array $input): array;
 
     /**
+     * Let the lab, the pharmacy and the ward work on a bill that is still owed.
+     *
+     * NOT a write-off and not a payment: the total, the payments and the
+     * balance are untouched, and the patient still owes what they owed. What
+     * changes is whether the WORK may go ahead — see
+     * {@see \Plugins\Hospital\Domain\Services\ReleaseGate}, which is the one
+     * rule the pharmacy, the laboratory and both queues ask.
+     *
+     * Gated on `admin`, not on `billing`: a cashier holds `A` on billing, and a
+     * release the person at the window can grant herself is not an
+     * administrator approving anything.
+     *
+     * The reason is required and kept beside the name and the instant, because
+     * this is the kind of decision somebody is asked about afterwards.
+     *
+     * Refuses a settled bill, a voided one, and one already released.
+     *
+     * @param  array<string, mixed> $input  reason
+     * @return array<string, mixed> the bill, as {@see show()} returns it
+     */
+    public function release(HospitalContext $context, string $billId, array $input): array;
+
+    /**
      * The slip a patient hands the guard on the way out.
      *
      * Carries ONE fact — whether anything is still owed — and deliberately no

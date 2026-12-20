@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plugins\Hospital\Application\Support;
 
+use Plugins\Hospital\Domain\Services\ReleaseGate;
 use Plugins\Hospital\Domain\Services\ShiftWindow;
 use Plugins\Hospital\Domain\Services\VitalSigns;
 use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
@@ -47,17 +48,37 @@ final readonly class HospitalSettings
      *
      * @var list<string>
      */
+    /**
+     * The colour schemes the console offers, `slate` first because it is the
+     * default and the fallback.
+     *
+     * A closed set, and closed in BOTH directions: the settings form draws its
+     * options from here, and {@see self::theme()} refuses anything else — so a
+     * value posted straight at the API cannot put a colour on a sidebar that
+     * the stylesheet has no rules for, which would render it transparent.
+     *
+     * Each name has a block in the console's stylesheet
+     * (`frontend/src/surfaces/app/styles/index.css`). Adding one here without
+     * adding that block is the transparent sidebar, so the two are named in
+     * each other's comments.
+     *
+     * @var list<string>
+     */
+    public const array THEMES = ['slate', 'maroon', 'blue', 'green'];
+
     public const array KEYS = [
         'hospital.name',
         'hospital.short_name',
         'hospital.address',
         'hospital.phone',
         'hospital.logo',
+        'appearance.theme',
         'receipt.footer',
         'shift.day_start',
         'shift.night_start',
         'vitals.ranges',
         'lab.hold_until_paid',
+        'billing.deposit_release_percent',
         'consultation.grace_days',
         'visits.doctor_scoped',
         'stock.allow_negative',
@@ -139,6 +160,32 @@ final readonly class HospitalSettings
         return $this->text('hospital.logo', (string) (env('HMS_HOSPITAL_LOGO') ?: ''));
     }
 
+    /**
+     * The console's colour scheme — one of {@see self::THEMES}.
+     *
+     * "Solid-colour sidebar with muted professional themes (deep red/maroon,
+     * blue, green)" was asked for as a LOOK, but it is stored as a setting
+     * rather than compiled in because the three colours were offered as a
+     * choice and a hospital that runs two brands on one deployment picks per
+     * branch — which is what a branch-scoped setting already does for free.
+     *
+     * The value is a NAME, not a colour. A stored `#7f1d1d` would mean the
+     * console trusting a hospital administrator to pick a foreground that can
+     * be read on it, and the first unreadable sidebar would be unreachable
+     * through the very menu it had just hidden. A name maps to a palette
+     * somebody designed, and an unknown name falls back to `slate`.
+     *
+     * `slate` is the default and is the console as it was: the neutral chrome
+     * every screenshot in the manual shows. A hospital that never opens
+     * Settings sees no change.
+     */
+    public function theme(): string
+    {
+        $theme = strtolower($this->text('appearance.theme', (string) (env('HMS_THEME') ?: self::THEMES[0])));
+
+        return \in_array($theme, self::THEMES, true) ? $theme : self::THEMES[0];
+    }
+
     // ── Shifts (3.3: "editable in settings") ─────────────────────────────────
 
     public function shiftWindow(): ShiftWindow
@@ -194,6 +241,37 @@ final readonly class HospitalSettings
     public function consultationGraceDays(): int
     {
         return max(0, $this->number('consultation.grace_days', 'HMS_CONSULTATION_GRACE_DAYS', 14));
+    }
+
+    /**
+     * How much of a bill must be paid before the work is released.
+     *
+     * "The lab, pharmacy or nurse should be released once a set deposit is
+     * paid, or when an administrator approves it. Today they are released only
+     * when the whole bill reaches zero."
+     *
+     * ── 100 IS THE DEFAULT BECAUSE 100 IS WHAT THE SYSTEM ALREADY DID ───────
+     * At 100 the required deposit is the whole bill, so
+     * {@see ReleaseGate::decide()} can only release on a zero balance — which
+     * is the rule every hospital is running today. A deployment that never
+     * touches this setting therefore sees no change, and that is the only safe
+     * default for a setting that decides whether a patient is treated.
+     *
+     * 50 is the number a hospital taking "half now, half later" sets. 0 means
+     * treat first and bill afterwards, and is a real policy rather than an
+     * unset value — see the gate, which says so in both directions.
+     *
+     * Clamped to 0–100 HERE as well as in the gate: a settings box can be typed
+     * into, and a stored 250 should read back as "the whole bill" rather than
+     * as a demand for two and a half times it.
+     */
+    public function depositReleasePercent(): int
+    {
+        return max(0, min(100, $this->number(
+            'billing.deposit_release_percent',
+            'HMS_DEPOSIT_RELEASE_PERCENT',
+            ReleaseGate::DEFAULT_PERCENT,
+        )));
     }
 
     /**
@@ -289,6 +367,7 @@ final readonly class HospitalSettings
                 'phone'   => $this->hospitalPhone(),
                 'logo'    => $this->logoPath(),
             ],
+            'appearance' => ['theme' => $this->theme()],
             'receipt'  => ['footer' => $this->receiptFooter()],
             'shift'    => [
                 'dayStart'   => $this->text('shift.day_start', (string) (env('HMS_SHIFT_DAY_START') ?: '08:00')),
@@ -298,6 +377,7 @@ final readonly class HospitalSettings
                 'vitalRanges'            => $this->vitalRanges(),
                 'holdLabResultsUntilPaid' => $this->holdLabResultsUntilPaid(),
             ],
+            'billing'  => ['depositReleasePercent' => $this->depositReleasePercent()],
             'stock'    => ['allowNegative' => $this->allowNegativeStock()],
             'pos'      => ['voidNeedsAdmin' => $this->requireAdminForVoid()],
             'security' => [

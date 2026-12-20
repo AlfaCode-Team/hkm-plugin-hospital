@@ -6,11 +6,66 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.9.0] - 2026-12-20
 
-From the 20 December change requests: "Confirm the cashier role can search
-patients (and visits and bills) from every list." Patients and visits could.
-Bills could not.
+Everything here answers the change requests written up after the 20 December
+test run, in which a malaria patient was taken through the whole flow by a staff
+member holding four roles at once.
 
 ### Added
+
+- **A part-paid bill can release the work.** "Let a patient pay part of a bill
+  now and the rest later. The bill stays open with the balance owing and who
+  owes it. The lab, pharmacy or nurse should be released once a set deposit is
+  paid, or when an administrator approves it. Today they are released only when
+  the whole bill reaches zero."
+
+  Part payment itself already worked — `pay()` takes any amount up to the
+  balance and `recalculate()` derives the totals from the payment rows. What did
+  not work is what a part payment was FOR: two places asked "is the balance
+  zero" and refused everything until it was, so a patient who paid 30,000 of a
+  50,000 bill had paid for nothing. No slide was run and no medicine was handed
+  over.
+
+  `Domain\Services\ReleaseGate` is now the one rule, and the four places that
+  used to ask it in their own words all ask it the same way:
+  `PharmacyService::dispense()`, `LabService::isPaid()` and both queues'
+  one-word `feeState`. Three grounds, in order: the balance is zero; an
+  administrator released it; the deposit has been reached.
+
+  - **`billing.deposit_release_percent`** (env `HMS_DEPOSIT_RELEASE_PERCENT`),
+    **default 100**. At 100 the required deposit IS the total, so the rule can
+    only release on a zero balance — which is exactly what this system did
+    before. A hospital that never touches the setting sees no change, and that
+    is the only safe default for a rule that decides whether a patient is
+    treated. 0 is a real policy (treat first, bill after), not an unset value.
+  - **`POST /bills/{id}/release`** — one bill, by name, for a reason, gated on
+    `admin` and NOT on `billing`. A cashier holds `A` on billing, and a release
+    the person at the window can grant herself is the deposit policy with an
+    opt-out rather than an administrator approving anything. It moves no money:
+    the total, the payments and the balance are untouched and the patient still
+    owes what they owed. Migration `2026_12_20_000001_add_bill_release`
+    (additive) carries `released_at`, `released_by` and `release_reason`.
+  - The clearance hand-off now fires when the work is RELEASED rather than only
+    when the bill is settled, so a payment that crosses the deposit tells the
+    lab, the pharmacy and the ward — and says how much is still owing. Before
+    this, crossing a deposit released the work and told nobody.
+  - A refusal now carries the SHORTFALL — what must still be paid to release —
+    and not the balance. On a 50,000 bill with a 50% deposit and 10,000 paid
+    those are 15,000 and 40,000, and the cashier needs the first. The pharmacy's
+    sentence changed with it: "not been paid for" became "not released yet",
+    because at a deposit policy those stop being the same thing.
+
+- **`appearance.theme`** (env `HMS_THEME`), default `slate`. "Solid-colour
+  sidebar with muted professional themes (deep red/maroon, blue, green)."
+
+  Stored as a setting rather than compiled into the console because the three
+  colours were offered as a CHOICE, and because the setting is branch-scoped
+  for free — a group running two brands on one deployment gives each its own.
+
+  The value is a NAME from a closed set (`HospitalSettings::THEMES`), never a
+  colour. A stored `#7f1d1d` would be the console trusting an administrator to
+  pick a foreground readable on it, and the first unreadable sidebar would be
+  unreachable through the very menu it had just hidden. Anything else reads
+  back as `slate`, which is the fallback and also the first member.
 
 - **`listBills()` takes `q`.** It took a `patient_id` and a `visit_id` and
   nothing else — both uuids — so the only way to find a bill was to already be
@@ -44,6 +99,86 @@ Bills could not.
   gives "Red Sea" here and "Mulago National" somewhere else, and a name a
   hospital did not choose is worse than a long one it did. Env fallback
   `HMS_HOSPITAL_SHORT_NAME`.
+
+- **The patients list names the doctor.** "Add a Doctor column showing the
+  assigned doctor, so any role viewing patients knows who will work on each
+  one." `hms_patients` has no doctor on it and should not grow one: a patient
+  is not assigned to anybody, a VISIT is. So `search()` carries the doctor off
+  the patient's latest visit THAT NAMED ONE — a fresh walk-in with no doctor
+  yet does not blank out the consultant who saw them last week, which is the
+  qualifier a plain "latest visit" would have got wrong.
+
+  A correlated subquery rather than a join, so one patient stays one row and
+  the COUNT still agrees with the page. `$dialect->page(1)` rather than
+  `LIMIT 1`, because SQL Server has neither. `is_voided` is bound rather than
+  written as a literal, and the binding is added AFTER the COUNT runs — a
+  native prepare rejects a placeholder its own SQL does not name.
+
+- **`unreadNotificationCount()`** — how many alerts are waiting, as a number.
+  "Show an unread count beside Alerts, updating in real time and clearing once
+  read." A console could already ask for the unread NOTICES; counting what came
+  back reports fifty for a desk with more than fifty waiting, and reports it as
+  though it were the answer. It also read every column of every row to arrive
+  at one integer, on every page render of every open tab. Same WHERE, same
+  audience rule, `COUNT(*)`.
+
+### Changed
+
+- **The front desk registers and corrects; the records office undoes.** "Check
+  every role against the role table so no role can see or do more than its level
+  allows (Add means create but not undo)."
+
+  `cashier` was `A` on `patients`, and `A` is everything: the desk could MERGE
+  two records — deciding which file survives — and mark somebody private,
+  taking their record out of every colleague's search. Neither is desk work.
+  The row now reads `C`, and the four writes it gated were read back against
+  what the letters mean:
+
+  | | before | now |
+  |---|---|---|
+  | register a patient | `all` | **`create`** |
+  | correct a record | `all` | **`create`** |
+  | merge two records | `all` | `all` |
+  | mark a record private | `all` | `all` |
+  | take an allergy off a record | `all` | `all` |
+
+  Nothing the desk does all day moved, and no role gained anything. `records`,
+  `owner` and `admin` keep `A`, so the undo half has not gone anywhere.
+  `MaternityService` lends the newborn's registration `create` rather than
+  `all`, which is all it ever needed.
+
+  The level is written in THREE places that are not the same place — the route
+  filter in `module.json`, `assertCan()` in the service, and the console's own
+  form declaration, which is the only thing that decides whether a button is
+  drawn. All three moved together; a check that they agree now runs in the
+  project's `dev/console-audit.php`.
+
+  The complaint this answers was "a nurse appeared able to delete patient
+  records". She could not: every clinical role is `V` on `patients` and the
+  module has no delete route for a patient at all. What she SAW was a row button
+  the console drew on a screen that declared no actions of its own — six of them,
+  fixed in the project's declaration tables.
+
+### Tests
+
+- **`ServiceGateCoverageTest`** — the audit above, mechanised. It reads every
+  service in the module, finds the public methods that write to the database,
+  and insists each one asked `assertCan()` first. Ten writers deliberately do
+  not, and each is listed with the control it uses instead: three run before
+  anybody has a role at all, one is stricter than any letter (`createBranch` is
+  owner-only by scope), four act on your own row found by your own user id, one
+  is a provider callback, and one is internal to an act that is gated itself.
+  The list is checked in both directions, so an entry that stops matching a real
+  ungated writer fails too.
+
+  Measured on this module: 420 permission assertions, and the route filter
+  agrees with the service gate on every route where both can be resolved.
+
+- Five cases in `PrivacyAndMergeTest` draw the new line on `patients`: the desk
+  registers and corrects, the desk may not merge **even holding an approval**
+  (the approval answers whether the merge may happen, the matrix answers whether
+  this person may be the one to do it), may not decide privacy, may not take an
+  allergy off a record — and the records office still can.
 
 ## [1.8.0] - 2026-12-20
 

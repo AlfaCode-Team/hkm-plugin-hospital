@@ -124,8 +124,41 @@ final class PatientRepository extends HospitalRepository
 
             $total = $this->db->queryOne('SELECT COUNT(*) AS total FROM hms_patients WHERE ' . $where, $params);
 
+            // ── WHO IS LOOKING AFTER THIS PATIENT ────────────────────────
+            //
+            // "Add a Doctor column showing the assigned doctor, so any role
+            // viewing patients knows who will work on each one."
+            //
+            // A patient has no doctor; a VISIT does. So the answer is the
+            // doctor on their most recent visit that has one — and "that has
+            // one" is the part that matters: a patient registered this
+            // morning and not yet seen has a visit with a null doctor_id, and
+            // taking the latest visit unconditionally would then report NO
+            // doctor for somebody who has been under the same one for a year.
+            //
+            // A correlated subquery rather than a join: a join to "the latest
+            // visit" needs either a window function or a GROUP BY the four
+            // drivers spell differently, and this runs once per row of a page
+            // of twenty-five.
+            //
+            // `$dialect->page(1)`, not a literal LIMIT: SQL Server has none
+            // and spells it OFFSET/FETCH — which is also why the ORDER BY
+            // above it is mandatory there rather than merely correct.
+            //
+            // The placeholder is added AFTER the COUNT above, which does not
+            // name it: a native prepare counts the placeholders in its own SQL
+            // and throws HY093 when it is handed one too many.
+            $params['livevisit'] = 0;
+
+            $doctor = '(SELECT u.full_name FROM hms_visits v'
+                . ' INNER JOIN hms_users u ON u.id = v.doctor_id'
+                . ' WHERE v.patient_id = hms_patients.id'
+                . ' AND v.doctor_id IS NOT NULL AND v.is_voided = :livevisit'
+                . ' ORDER BY v.created_at DESC, v.rev DESC, v.id DESC'
+                . $dialect->page(1) . ') AS doctor_name';
+
             $rows = $this->db->query(
-                'SELECT * FROM hms_patients WHERE ' . $where
+                'SELECT *, ' . $doctor . ' FROM hms_patients WHERE ' . $where
                 . ' ORDER BY created_at DESC, rev DESC, id DESC' . $dialect->page($limit, $offset),
                 $params,
             );
