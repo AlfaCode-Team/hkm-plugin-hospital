@@ -386,6 +386,10 @@ final class Provider implements ModuleContract
             work:               $c->make(UnitOfWork::class),
             // Temporary access, read at the door. See AuthService::grantsFor().
             approvals:          $c->make(ApprovalRepository::class),
+            // The Lab orders badge, which counts ORDERS and not visits. The
+            // parameter is nullable so a sign-in survives without it; passing
+            // it here is what makes the number appear.
+            orders:             $c->make(OrderRepository::class),
         ));
 
         // No MailPort here, deliberately. This mints tokens; the project

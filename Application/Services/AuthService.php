@@ -15,6 +15,7 @@ use Plugins\Hospital\Application\Support\AuditTrail;
 use Plugins\Hospital\Domain\Services\ApprovalRules;
 use Plugins\Hospital\Infrastructure\Persistence\ApprovalRepository;
 use Plugins\Hospital\Infrastructure\Persistence\BranchRepository;
+use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ShiftRepository;
 use Plugins\Hospital\Infrastructure\Persistence\UserRepository;
@@ -75,6 +76,13 @@ final readonly class AuthService implements AuthServiceContract
          * grant, which is the correct answer and not an error.
          */
         private ?ApprovalRepository $approvals = null,
+        /**
+         * The Lab orders badge. NULLABLE for the same reason `approvals` is:
+         * this service authenticates every request in the hospital, and a
+         * badge is not worth failing a sign-in over. Missing, the count is
+         * simply absent and the menu row carries no number.
+         */
+        private ?OrderRepository $orders = null,
     ) {
     }
 
@@ -319,7 +327,17 @@ final readonly class AuthService implements AuthServiceContract
             'branch'   => $context->branchId === null ? null : $this->branches->find($context->branchId),
             // The queue badges every screen shows, so opening the app is one
             // request rather than six.
-            'queues'   => $this->visits->queueCounts($context->branchId),
+            //
+            // `queueCounts()` answers per VISIT status, which is the right
+            // answer for every queue that IS a queue of patients. The lab is
+            // not one of them: a visit sent to the lab carries however many
+            // tests the doctor ordered, so "1 waiting" beside a screen listing
+            // 3 tests was both numbers being right about different questions.
+            // `lab_open` counts the orders themselves — see
+            // OrderRepository::LAB_OPEN_STATUSES.
+            'queues'   => $this->visits->queueCounts($context->branchId) + [
+                'lab_open' => $this->orders?->labOpenCount($context->branchId) ?? 0,
+            ],
         ];
     }
 

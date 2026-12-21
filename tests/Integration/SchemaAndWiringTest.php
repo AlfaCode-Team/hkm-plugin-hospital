@@ -182,7 +182,19 @@ final class SchemaAndWiringTest extends TestCase
         // 440 -> 441: POST /bills/{id}/release. A part-paid bill may be worked
         // on once a deposit is in or an administrator says so, and the approval
         // is a write somebody has to be able to make.
-        self::assertCount(441, $routes, 'the manifest no longer declares 441 routes');
+        // 441 -> 440: POST /admin/branches is GONE, and this is the first entry
+        // here that takes a route AWAY. Creating a branch is a control-plane act
+        // now, not a tenant one: a branch is commissioned with a sync key that a
+        // hospital-cs node is built around, and the hospital's own console had
+        // no way to express "the platform operator, and nobody in this hospital".
+        // `mayRun()` gates on the route's `hms.can:` filter alone, so the owner-
+        // only refusal inside AdminService could only ever fire AFTER the screen
+        // had drawn the button. The write now lives in hkm-plugin-hospital-platform
+        // (HospitalBranchesContract), which reaches in through the tenant
+        // connection resolver. AdminService::createBranch() stays — it is still
+        // this module's definition of what a branch row is, and this suite builds
+        // second branches with it — it is simply no longer reachable over HTTP.
+        self::assertCount(440, $routes, 'the manifest no longer declares 440 routes');
 
         foreach ($routes as $route) {
             [$class, $method] = explode('@', $route['handler']);

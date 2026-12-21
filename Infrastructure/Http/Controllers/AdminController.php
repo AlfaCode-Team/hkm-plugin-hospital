@@ -57,11 +57,6 @@ final class AdminController
         return Response::json($this->admin->branches(HospitalContext::fromRequest($request)));
     }
 
-    public function createBranch(Request $request): Response
-    {
-        return Response::json($this->admin->createBranch(HospitalContext::fromRequest($request), $request->all()), 201);
-    }
-
     public function updateBranch(Request $request, string $id): Response
     {
         return Response::json($this->admin->updateBranch(HospitalContext::fromRequest($request), $id, $request->all()));

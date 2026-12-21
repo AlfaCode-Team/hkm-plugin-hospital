@@ -28,6 +28,53 @@ final class OrderRepository extends HospitalRepository
     // ── Laboratory (FR-4.1 … FR-4.6) ─────────────────────────────────────────
 
     /**
+     * A lab order still to be worked on — the default of {@see labQueue()}.
+     *
+     * Declared ONCE, here, because two places need the same answer and they
+     * used to disagree. `LabService::queue()` lists these two statuses when no
+     * filter is chosen, and the Lab orders badge counts them; a badge that
+     * answers a different question from the screen it sits on sends an
+     * attendant looking for work that is not there. `done` is deliberately
+     * absent: a reported test is finished, and a badge is a to-do list.
+     *
+     * @var list<string>
+     */
+    public const array LAB_OPEN_STATUSES = ['ordered', 'collected'];
+
+    /**
+     * How many lab orders are open, for the badge beside the Lab orders screen.
+     *
+     * COUNTED, not `count(labQueue(...))`: that method caps at 100 rows and
+     * joins the patient, the visit and the bill to build each one, so counting
+     * through it would both cost four joins a page load and silently stop
+     * counting at 100 — a hospital with 140 samples waiting would show a badge
+     * of 100 and nobody would know which was true.
+     *
+     * Narrowed exactly as `labQueue()` is: same `liveIn()`, same statuses.
+     *
+     * @param list<string> $statuses
+     */
+    public function labOpenCount(?string $branchId, array $statuses = self::LAB_OPEN_STATUSES): int
+    {
+        if ($statuses === []) {
+            return 0;
+        }
+
+        return $this->guard('count the lab queue', function () use ($branchId, $statuses): int {
+            [$where, $params]       = $this->liveIn($branchId, 'o');
+            [$names, $statusParams] = self::inClause('st', $statuses);
+
+            $row = $this->db->queryOne(
+                'SELECT COUNT(*) AS total FROM hms_lab_orders o'
+                . ' WHERE ' . $where . ' AND o.status IN (' . $names . ')',
+                $params + $statusParams,
+            );
+
+            return (int) ($row['total'] ?? 0);
+        });
+    }
+
+    /**
      * FR-4.1: "a queue of ordered tests with patient, test, requesting doctor
      * and time".
      *

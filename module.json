@@ -825,15 +825,6 @@
                     ]
                 },
                 {
-                    "method": "POST",
-                    "path": "/admin/branches",
-                    "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\AdminController@createBranch",
-                    "name": "hms.admin.branches.store",
-                    "filters": [
-                        "hms.can:admin,all"
-                    ]
-                },
-                {
                     "method": "PUT",
                     "path": "/admin/branches/{id:uuid}",
                     "handler": "Plugins\\Hospital\\Infrastructure\\Http\\Controllers\\AdminController@updateBranch",

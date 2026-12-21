@@ -63,7 +63,14 @@ final readonly class LabService implements LabServiceContract
         $status = trim((string) ($filters['status'] ?? ''));
 
         $statuses = $status === ''
-            ? ['ordered', 'collected']     // the work still to do
+            // The work still to do — the SAME list the badge counts, and named
+            // in one place so the two cannot drift apart again. See
+            // OrderRepository::LAB_OPEN_STATUSES.
+            ? OrderRepository::LAB_OPEN_STATUSES
+            // Every status a lab order is ever written with, and nothing else:
+            // `oneOf` REFUSES an unknown value rather than ignoring it, so a
+            // word that is not here fails the whole screen instead of
+            // returning an empty list.
             : [Input::oneOf($filters, 'status', ['ordered', 'collected', 'done'])];
 
         $percent = HospitalSettings::load($this->settingsRepository, $context->branchId)
