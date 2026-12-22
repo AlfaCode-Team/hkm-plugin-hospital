@@ -39,7 +39,7 @@ use Plugins\Hospital\Domain\ValueObjects\ReleaseDecision;
  *   2. APPROVED   an administrator released it: `released_at` is set, with the
  *                 name and the reason beside it. An exception to the rule
  *                 below, which is why it is a row and not a setting.
- *   3. DEPOSIT    `paid` has reached `hospital.deposit_release_percent` of
+ *   3. DEPOSIT    `paid` has reached `billing.deposit_release_percent` of
  *                 `total`. A standing policy of the hospital, the same for
  *                 everybody.
  *
@@ -67,7 +67,7 @@ use Plugins\Hospital\Domain\ValueObjects\ReleaseDecision;
  * taken; the shortfall a refusal reports is the gated amount, which is what the
  * cashier has to collect to get the work moving.
  *
- * `hospital.deposit_release_percent` survives as a FLOOR for a bill with
+ * `billing.deposit_release_percent` survives as a FLOOR for a bill with
  * nothing gated and nothing paid — 0 still means "treat first, bill after", and
  * it is spelled out because a guard "rejecting" 0 as unset would silently turn
  * that policy into 100. What it can no longer do is hold medicine back from a
@@ -95,7 +95,7 @@ final class ReleaseGate
 
     /**
      * @param array<string, mixed>|null $bill    the visit's live bill, or null
-     * @param int                       $percent `hospital.deposit_release_percent`
+     * @param int                       $percent `billing.deposit_release_percent`
      */
     public static function decide(?array $bill, int $percent = self::DEFAULT_PERCENT): ReleaseDecision
     {

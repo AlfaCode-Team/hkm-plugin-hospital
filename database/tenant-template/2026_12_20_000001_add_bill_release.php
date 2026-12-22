@@ -41,7 +41,7 @@ use AlfaCode\LetMigrate\Schema\Blueprint;
  *
  * "Once a set deposit is paid" is a standing rule of the hospital — the same
  * fraction for everybody, changed by whoever runs the place, with no row of its
- * own. That is `hospital.deposit_release_percent`, a SETTING, and it needs no
+ * own. That is `billing.deposit_release_percent`, a SETTING, and it needs no
  * column: `paid`, `total` and a percentage answer it on every read.
  *
  * "When an administrator approves it" is a DECISION about one bill, taken by a

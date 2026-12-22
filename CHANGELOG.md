@@ -4,6 +4,117 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-22
+
+### Changed
+
+- **A part payment now releases treatment and medicine, and what is being paid
+  for decides rather than how much.** A 619,500 bill with 350,000 handed over
+  was refused, and the answer from the hospital was that the rule is wrong and
+  not the number: *"The consultation fee (paid before the doctor) and lab tests
+  (paid before the laboratory is notified) must still be paid in full. Treatment
+  and medicine should accept part payment. The balance should be recorded
+  against the patient as a debt, to collect later."*
+
+  The split is not about the amounts. A consultation and a lab test are bought
+  *before* they are delivered — the doctor's time and the reagent are spent the
+  moment the work starts, and a hospital that releases them on a part payment
+  has given away the thing it was holding. Treatment and medicine go to a
+  patient who is in front of you and whose balance can be collected; refusing
+  them over it means sending a diagnosed patient home untreated.
+
+  So `BillItemType::mustBePaidInFull()` carries which charges are gated
+  (`Service`, covering the consultation, registration and admission fees, and
+  `LabTest`), every bill read carries the gated total as a `pay_first` column,
+  and `ReleaseGate::decide()` releases once that is covered and any money at all
+  has been taken. The shortfall a refusal reports is the gated amount — what the
+  cashier has to collect to get the work moving — rather than the whole balance,
+  which read as money the patient did not owe yet.
+
+  **This changes what an existing hospital sees without anyone touching a
+  setting.** `billing.deposit_release_percent` survives as a *floor* a hospital
+  may raise above the gated amount, not as the decision; at the default of 100
+  it used to mean nothing released until the balance was zero, and that is the
+  behaviour this replaces. 0 still means "treat first, bill afterwards". A bill
+  array built without the column — a test fixture, a sync payload, a path that
+  predates it — is read as nothing gated, which is the behaviour that came
+  before.
+
+  `ReleaseDecision::needsPayment()` is now asked of the shortfall instead of
+  comparing `because` to `'owing'`. The old form would have answered "no" for a
+  `pay_first` refusal, which means a screen showing no shortfall and a cashier
+  with no number to collect.
+
+### Fixed
+
+- **An outpatient visit could be opened with no consultation, and the patient
+  reached the doctor without paying.** `service_ids` raises charges;
+  `consultation_service_id` says which of them is the fee *at the door*, and only
+  the second gates the doctor. A visit saved with that box blank was accepted,
+  queued the patient and left nothing to pay, so `Visit::feeOutstanding()` read
+  zero and the fee gate had nothing to hold.
+
+  Two fixes, because there were two ways in. A consultation charged as an
+  ordinary line is now **adopted** as the gate — it charges nothing extra, and it
+  is the reading that matches what reception did: they chose a consultation, just
+  not in the box that gates the door. Every caller in this repository's own suite
+  charged them that way, which is how this went unnoticed; the money was right and
+  only the gate was missing. And an outpatient saved with the key present and
+  empty is refused, which is a person standing at the form having been shown the
+  box. A caller that never sends the key is not using that form — admissions,
+  theatre lists, blood-bank requests — and is left alone, because an inpatient is
+  charged an admission fee and a walk-in may go straight to the laboratory.
+  `VisitType::needsConsultation()` is true for outpatients only, and states both
+  exemptions in its own words. Two consultations on one visit is a refusal rather
+  than a guess at which one is the door fee.
+
+- **The radiographer, theatre, midwife and records officer were shown the
+  hospital's takings.** Money taken today, the month's performance, sales and
+  best-selling medicines — and nothing about their own work: a radiographer
+  signed in to the month's profit with no mention of the scans waiting. The
+  permission matrix was not wrong about who may open a *report*; it was being
+  asked who may see the *takings*, which it does not answer, so `scopeFor('reports')`
+  returned the branch for a radiographer exactly as for an owner.
+
+  The business figures are now gated on `Role::isAdministrative()` — the
+  hospital's own answer, *"Owner and Administrator: everything"* — and money at
+  all on that or the cashier. The seven departments that are to see "only their
+  own waiting patients or orders, no money" get a panel of their own, including a
+  radiology worklist count that reads what the worklist screen reads. A till
+  stays with whoever is holding the drawer: a pharmacy attendant is shown no
+  money figures but still has to balance a shift, and `Scope::OwnShift` is what
+  keeps that to their own takings.
+
+### Added
+
+- **The CSV import carries `result_fields`, so an imported lab test can say what
+  it reports.** An imported test was given a generic default set, which made it
+  reportable but not correct: a sickling test reports "Sickling", and nobody
+  imports two hundred tests in order to open two hundred forms and say so. One
+  cell, fields separated by `|` and parts within a field by `:`, every part after
+  the name optional:
+
+  ```
+  Sickling:boolean | Haemoglobin:numeric:g/dL:12:16 | Comment:text
+  ```
+
+  Those separators and not a comma because a spreadsheet writes a cell containing
+  one as a quoted cell and operators lose the quotes editing it by hand, and not
+  a semicolon because some locales delimit the file itself with it. A spec this
+  cannot read is **refused with its line number** rather than skipped, since a
+  laboratory handed half of what the file said reports half of what the doctor
+  ordered. Fields are written on the insert branch only, so re-running a file
+  does not resurrect fields an administrator has since replaced; a file that says
+  nothing still gets the default set.
+
+- **`BillItemType::mustBePaidInFull()` and `::paidInFullValues()`** — the one
+  statement of which charges are gated, as a predicate and as the strings a query
+  binds. `BillingRepository::payInFullSelect()` puts the total on the bill row
+  with a correlated subquery, so the rule travels with the thing it is about:
+  `ReleaseGate::decide()` is asked in six places across three services, and
+  passing it in would be six call sites to change and six chances for the next
+  one to forget. Voided items are excluded, because voiding unwinds the charge.
+
 ## [2.1.0] - 2026-12-22
 
 ### Fixed

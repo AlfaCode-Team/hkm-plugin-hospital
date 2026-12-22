@@ -250,16 +250,25 @@ final readonly class HospitalSettings
      * paid, or when an administrator approves it. Today they are released only
      * when the whole bill reaches zero."
      *
-     * ── 100 IS THE DEFAULT BECAUSE 100 IS WHAT THE SYSTEM ALREADY DID ───────
-     * At 100 the required deposit is the whole bill, so
-     * {@see ReleaseGate::decide()} can only release on a zero balance — which
-     * is the rule every hospital is running today. A deployment that never
-     * touches this setting therefore sees no change, and that is the only safe
-     * default for a setting that decides whether a patient is treated.
+     * ── THIS NUMBER IS A FLOOR, NOT THE DECISION — 2.2.0 CHANGED THAT ───────
+     * It used to be the whole rule, and this block used to say that at the
+     * default of 100 the required deposit is the whole bill, so the gate can
+     * only release on a zero balance. That is no longer true, and leaving the
+     * claim here would send the next reader to set a number expecting it to
+     * hold medicine back.
      *
-     * 50 is the number a hospital taking "half now, half later" sets. 0 means
-     * treat first and bill afterwards, and is a real policy rather than an
-     * unset value — see the gate, which says so in both directions.
+     * What is being paid for decides now. {@see ReleaseGate::decide()} gates
+     * the charges {@see \Plugins\Hospital\Domain\ValueObjects\BillItemType::mustBePaidInFull()} names — the
+     * consultation and the lab tests — and releases treatment and medicine on
+     * any payment once those are covered, with the rest standing as the
+     * patient's debt. This setting is the floor that applies when nothing on
+     * the bill is gated.
+     *
+     * 50 is the number a hospital taking "half now, half later" sets for such a
+     * bill. 0 means treat first and bill afterwards, and is a real policy
+     * rather than an unset value — see the gate, which says so in both
+     * directions. 100 remains the default because a hospital that has never
+     * been asked has not said "release on part payment" about an ungated bill.
      *
      * Clamped to 0–100 HERE as well as in the gate: a settings box can be typed
      * into, and a stored 250 should read back as "the whole bill" rather than
