@@ -50,6 +50,72 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   row (code pattern, name and address lengths, how a blank phone is stored),
   shared with the control plane so both paths that create a branch validate
   identically.
+
+## [2.0.0] - 2026-12-22
+
+### Removed
+
+- **BREAKING. `POST /api/hms/admin/branches` is gone**, with
+  `AdminController::createBranch()` behind it. This is the first route this
+  plugin has ever taken away, and the major is for that alone: no known
+  consumer called it — the branch nodes never did, and the hospital console's
+  own form moved in the same change — but a published endpoint disappearing
+  is something an upgrader should read about rather than discover. The route
+  manifest goes from 441 declarations to 440, and
+  `SchemaAndWiringTest` records why.
+
+  Creating a branch is a control-plane act now, done by a platform
+  administrator through HospitalPlatform's `HospitalBranchesContract::add()`
+  (v1.3.0) and recorded in `platform_audit`. A branch is a second till, a
+  machine somebody installs and supports, and a unit this product bills for,
+  so an Owner adding one was an Owner deciding what the cloud must carry.
+
+  It is also the only way the refusal could ever have held. The console gates
+  actions on a route's `hms.can:` filter alone, which cannot express "the
+  owner, and nobody else in this hospital", so the `Scope::Global` check
+  inside `AdminService::createBranch()` could only fire after the button had
+  already been drawn for a branch administrator.
+
+  **`AdminServiceContract::createBranch()` stays.** It is still this module's
+  own definition of what a branch row is, and the test suite builds second
+  branches with it. It keeps its `Scope::Global` check: if it is ever put
+  back on a route, it must not come back weaker than it went away.
+
+### Fixed
+
+- **The Lab orders badge counted visits, so it disagreed with the screen it
+  sat on.** `queueCounts()` answers per visit status, which is the right
+  answer for every queue that is a queue of patients. The lab is not one of
+  them: a visit sent to the lab carries however many tests the doctor
+  ordered, so "1 waiting" beside a screen listing 3 tests was two numbers
+  each right about a different question, and an attendant reading the badge
+  went looking for work that was not there.
+
+  `queues.lab_open` now counts the ORDERS, through
+  `OrderRepository::labOpenCount()`. It is a `COUNT(*)`, not
+  `count(labQueue(...))`: that method caps at 100 rows and joins the patient,
+  the visit and the bill to build each one, so counting through it would cost
+  four joins a page load and silently stop at 100 — a hospital with 140
+  samples waiting would show a badge of 100 and nobody would know which was
+  true. It is narrowed exactly as `labQueue()` is: same `liveIn()`, same
+  statuses.
+
+  `OrderRepository::LAB_OPEN_STATUSES` (`ordered`, `collected`) is now the
+  one declaration of "a lab order still to be worked on", named in one place
+  because the badge and `LabService::queue()`'s default used to carry their
+  own copies and drifted apart. `done` is deliberately absent: a reported
+  test is finished, and a badge is a to-do list.
+
+  The `orders` dependency on `AuthService` is nullable for the same reason
+  `approvals` is — this service authenticates every request in the hospital,
+  and a badge is not worth failing a sign-in over. Missing, the count is
+  absent and the menu row carries no number.
+
+- **An unknown `status` filter on the lab queue now fails the screen instead
+  of emptying it.** The explicit branch passes through `Input::oneOf()`,
+  which refuses a value outside `ordered`, `collected`, `done` rather than
+  ignoring it.
+
 ## [1.9.0] - 2026-12-20
 
 Everything here answers the change requests written up after the 20 December
