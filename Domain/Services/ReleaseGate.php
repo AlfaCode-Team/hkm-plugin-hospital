@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plugins\Hospital\Domain\Services;
 
+use Plugins\Hospital\Domain\ValueObjects\BillItemType;
 use Plugins\Hospital\Domain\ValueObjects\ReleaseDecision;
 
 /**
@@ -42,18 +43,35 @@ use Plugins\Hospital\Domain\ValueObjects\ReleaseDecision;
  *                 `total`. A standing policy of the hospital, the same for
  *                 everybody.
  *
+ *   4. PAY-FIRST  every charge that must be settled in full is covered, and
+ *                 something has been paid. What is left stands as the
+ *                 patient's debt. See `BillItemType::mustBePaidInFull()`.
+ *
  * ────────────────────────────────────────────────────────────────────────────
- * 100 PER CENT IS THE DEFAULT, AND IT IS EXACTLY TODAY'S BEHAVIOUR
+ * THE DEPOSIT PERCENTAGE IS NO LONGER WHAT DECIDES — READ THIS BEFORE EDITING
  * ────────────────────────────────────────────────────────────────────────────
  *
- * At 100 the required deposit IS the total, so rule 3 can only pass when the
- * balance is zero, which rule 1 has already allowed. A hospital that never
- * touches the setting therefore sees no change at all — which is the only safe
- * way to ship a change to the rule that decides whether a patient is treated.
+ * This changed after testing, and the change is deliberate. It used to be that
+ * at the default of 100 per cent nothing released until the balance was zero,
+ * and a hospital that never touched the setting saw no change at all. That
+ * default is what refused a 619,500 bill with 350,000 handed over, and the
+ * answer from the hospital was that it is the wrong rule, not the wrong number:
  *
- * 0 is a real answer and not a mistake: a hospital that treats first and bills
- * afterwards sets 0 and every bill releases. It is spelled out here because a
- * guard "rejecting" 0 as unset would silently turn that policy into 100.
+ *   "The consultation fee (paid before the doctor) and lab tests (paid before
+ *   the laboratory is notified) must still be paid in full. Treatment and
+ *   medicine should accept part payment. The balance should be recorded
+ *   against the patient as a debt, to collect later."
+ *
+ * So WHAT is being paid for now decides, not how much. A bill releases once
+ * every pay-in-full charge on it is covered and any money at all has been
+ * taken; the shortfall a refusal reports is the gated amount, which is what the
+ * cashier has to collect to get the work moving.
+ *
+ * `hospital.deposit_release_percent` survives as a FLOOR for a bill with
+ * nothing gated and nothing paid — 0 still means "treat first, bill after", and
+ * it is spelled out because a guard "rejecting" 0 as unset would silently turn
+ * that policy into 100. What it can no longer do is hold medicine back from a
+ * patient who has paid for every test they were given.
  *
  * ────────────────────────────────────────────────────────────────────────────
  * THE SHORTFALL IS WHAT IS NEEDED *NOW*, NOT WHAT IS OWED
@@ -107,7 +125,40 @@ final class ReleaseGate
             return ReleaseDecision::allowed('approved', 0);
         }
 
-        $required = self::depositOn($total, $percent);
+        // ── WHAT MUST BE SETTLED IN FULL, WHATEVER THE DEPOSIT POLICY SAYS ──
+        //
+        // The consultation, registration and admission fees and every lab test
+        // — {@see BillItemType::mustBePaidInFull()} carries which, and why.
+        // This OUTRANKS the deposit rule rather than averaging with it: a
+        // hospital that set a 30% deposit did not thereby say "run a 90,000
+        // panel on 27,000", and a reagent spent is not a debt anybody can
+        // collect.
+        //
+        // Absent from the array — a fixture, a sync payload, a bill read by a
+        // path that predates the column — it is 0 and nothing is gated, which
+        // is exactly the behaviour this replaced.
+        //
+        // The payment is allocated to these lines FIRST. That is not a choice
+        // so much as the only reading that matches a patient's: money handed
+        // over at the door pays for the door.
+        $payFirst = max(0, min($total, (int) ($bill['pay_first'] ?? 0)));
+
+        if ($paid < $payFirst) {
+            return ReleaseDecision::refused('pay_first', $payFirst - $paid, $payFirst);
+        }
+
+        $required = max(self::depositOn($total, $percent), $payFirst);
+
+        // THE PART PAYMENT THAT RELEASES. Once everything gated is covered,
+        // treatment and medicine go out on what has been paid and the rest
+        // stands as the patient's debt — "the balance should be recorded
+        // against the patient as a debt, to collect later". The deposit policy
+        // remains a floor a hospital may raise above the gated amount; what it
+        // can no longer do is hold back medicine from a patient who has paid
+        // for every test they were given.
+        if ($paid > 0) {
+            return ReleaseDecision::allowed('part_paid', $payFirst);
+        }
 
         if ($paid >= $required) {
             return ReleaseDecision::allowed('deposit', $required);

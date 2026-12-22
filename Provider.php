@@ -521,6 +521,8 @@ final class Provider implements ModuleContract
             procurement:        $c->make(ProcurementRepository::class),
             schedule:           $c->make(ScheduleRepository::class),
             assets:             $c->make(AssetRepository::class),
+            // The radiographer dashboard panel. See ReportService::dashboard().
+            radiology:          $c->make(RadiologyRepository::class),
         ));
 
         $container->bind(AdminServiceContract::class, static fn($c): AdminService => new AdminService(

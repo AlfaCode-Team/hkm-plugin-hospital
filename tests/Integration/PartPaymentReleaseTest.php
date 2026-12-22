@@ -65,17 +65,39 @@ final class PartPaymentReleaseTest extends TestCase
 
     // ── 1. The default changes nothing ──────────────────────────────────────
 
-    public function test_at_the_default_a_part_payment_still_releases_nothing(): void
+    public function test_a_part_payment_that_covers_the_lab_releases_the_work(): void
     {
+        // The bill is a 15,000 test and 15,000 of medicine, so 60 per cent —
+        // 18,000 — covers the laboratory with 3,000 towards the medicine. The
+        // test runs and the medicine goes out; the 12,000 left is the patient's
+        // debt. This test used to assert the opposite, at a time when the
+        // deposit percentage decided and its default held everything back.
         $visit = $this->visitWithALabOrder();
 
         $this->payPartOf($visit, 0.6);
 
-        self::assertSame('unpaid', $this->labRowFor($visit)['feeState']);
-        self::assertStringContainsString(
-            'not released yet',
+        self::assertSame('part_paid', $this->labRowFor($visit)['feeState']);
+        self::assertNull(
             $this->refusalOfDispensing($visit),
-            'the pharmacy must still refuse a part-paid prescription at 100%',
+            'the medicine must go out once the laboratory charges are covered',
+        );
+    }
+
+    public function test_a_part_payment_short_of_the_lab_releases_nothing(): void
+    {
+        // 20 per cent of the same bill is 6,000 against a 15,000 test. A
+        // reagent is spent the moment the work starts, so it is not a debt
+        // anybody can collect — the refusal names the gated charges rather
+        // than the balance.
+        $visit = $this->visitWithALabOrder();
+
+        $this->payPartOf($visit, 0.2);
+
+        self::assertSame('unpaid', $this->labRowFor($visit)['feeState']);
+        self::assertSame(9_000, $this->labRowFor($visit)['feeShortfall']);
+        self::assertStringContainsString(
+            'paid in full first',
+            (string) $this->refusalOfDispensing($visit),
         );
     }
 
@@ -114,7 +136,10 @@ final class PartPaymentReleaseTest extends TestCase
         // Over the line. The BILL IS STILL OPEN — that is the whole point.
         $this->payPartOf($visit, 0.5);
 
-        self::assertSame('deposit', $this->labRowFor($visit)['feeState']);
+        // `part_paid`, not `deposit`: the laboratory charges are covered, and
+        // that is now what releases the work. The deposit percentage is a
+        // floor beneath it, and 70 per cent is over both.
+        self::assertSame('part_paid', $this->labRowFor($visit)['feeState']);
         self::assertSame(0, $this->labRowFor($visit)['feeShortfall']);
         self::assertGreaterThan(0, (int) $this->billOf($visit)['balance']);
         self::assertNull($this->refusalOfDispensing($visit), 'a deposit must release the pharmacy');

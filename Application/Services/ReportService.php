@@ -22,6 +22,7 @@ use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
 use Plugins\Hospital\Infrastructure\Persistence\PayerRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ProcurementRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ScheduleRepository;
+use Plugins\Hospital\Infrastructure\Persistence\RadiologyRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ReportRepository;
 use Plugins\Hospital\Infrastructure\Persistence\SettingsRepository;
 use Plugins\Hospital\Infrastructure\Persistence\ShiftRepository;
@@ -91,6 +92,8 @@ final readonly class ReportService implements ReportServiceContract
         private ?ProcurementRepository $procurement = null,
         private ?ScheduleRepository $schedule = null,
         private ?AssetRepository $assets = null,
+        /** The radiographer's own worklist count. See `dashboard()`. */
+        private ?RadiologyRepository $radiology = null,
     ) {
     }
 
@@ -175,12 +178,43 @@ final readonly class ReportService implements ReportServiceContract
 
         $panels = ['date' => $date, 'roles' => array_map(static fn(Role $r): string => $r->value, $context->roles)];
 
+        // ── WHO SEES MONEY, AND WHO SEES THE BUSINESS ───────────────────────
+        //
+        // REPORTED FAULT: "The radiographer, theatre, midwife and records
+        // officer see money taken today, the month's performance, sales and
+        // best-selling medicines. This belongs to the owner."
+        //
+        // They did, and the matrix says why: `reports` is 'V' for radiographer,
+        // midwife, theatre and blood bank and 'A' for records, and none of them
+        // carries a scope override — so `scopeFor('reports')` returned the
+        // default Branch, and the test below passed for a radiographer exactly
+        // as it did for an owner. The permission was never wrong about who may
+        // open a REPORT; it was being asked a question it does not answer,
+        // which is who may see the hospital's takings.
+        //
+        // So the business figures are gated on being administrative — owner or
+        // branch admin, {@see Role::isAdministrative()} — which is the hospital's
+        // own answer: "Owner and Administrator: everything."
+        $seesTheBusiness = $context->isAdministrative();
+
+        // Money at all. The cashier is the third person who needs it: "Cashier:
+        // money taken today and unpaid bills."
+        $seesMoney = $seesTheBusiness || $context->hasRole(Role::Cashier);
+
         // The cashier's and pharmacy attendant's dashboards are their own shift
         // (3.2). Everything wider is gated on a grant they do not hold.
         $narrow = $this->narrow($context, []);
 
-        $panels['today'] = $this->reports->cashByCategory($branch, $dayStart, $dayEnd, $narrow);
+        if ($seesMoney) {
+            $panels['today'] = $this->reports->cashByCategory($branch, $dayStart, $dayEnd, $narrow);
+        }
 
+        // THE OWN TILL IS NOT "THE BUSINESS", and it stays with whoever is
+        // holding the drawer. A pharmacy attendant is told no money figures by
+        // the list above, but they take cash at the counter and have to balance
+        // it at the end of the shift; `Scope::OwnShift` is what keeps that to
+        // their own takings. Removing it would not hide anything from them —
+        // it would stop them closing their shift.
         if ($context->shiftId !== null) {
             $panels['shift'] = [
                 'id'      => $context->shiftId,
@@ -190,12 +224,17 @@ final readonly class ReportService implements ReportServiceContract
             ];
         }
 
-        if ($context->scopeFor('reports')->reaches(Scope::Branch)) {
+        // Unpaid bills are the cashier's work, not a business figure: they are
+        // the list of people to chase, and chasing them is the job.
+        if ($seesMoney) {
+            $panels['debt'] = $this->reports->outstandingDebt($branch);
+        }
+
+        if ($seesTheBusiness) {
             // 8.3 Owner and Branch Admin: month revenue, expenses, profit,
             // outstanding debts, top medicines, patients seen, low stock, and
             // the staff on shift.
             $panels['month']        = $this->reports->profitSummary($branch, $monthStart, $dayEnd);
-            $panels['debt']         = $this->reports->outstandingDebt($branch);
             $panels['topMedicines'] = $this->reports->topMedicines($branch, $monthStart, $dayEnd);
             $panels['lowStock']     = $this->stock->lowStockCount($branch);
             $panels['patientsSeen'] = $this->reports->visitsSeen($branch, $dayStart, $dayEnd);
@@ -221,10 +260,62 @@ final readonly class ReportService implements ReportServiceContract
         }
 
         if ($context->hasRole(Role::Pharmacy)) {
-            // 8.3 Pharmacy: "today's sales, low stock, prescriptions waiting."
+            // "Pharmacy: best-selling medicines, low stock and prescriptions
+            // waiting." Best-selling is here rather than only in the business
+            // block because it is what an attendant stocks the shelf from, and
+            // it names medicines rather than money.
             $panels['pharmacy'] = [
                 'prescriptionsWaiting' => \count($this->orders->pharmacyQueue($branch, 200)),
                 'lowStock'             => $this->stock->lowStockCount($branch),
+                'topMedicines'         => $this->reports->topMedicines($branch, $monthStart, $dayEnd),
+            ];
+        }
+
+        // ── THE DEPARTMENTS THAT HAD NO PANEL OF THEIR OWN ──────────────────
+        //
+        // "Triage, Nurse, Midwife, Doctor, Laboratory, Radiographer and Theatre:
+        // only their own waiting patients or orders, no money."
+        //
+        // Before this, four of those seven were given the hospital's takings and
+        // nothing about their own work: a radiographer signed in and was shown
+        // the month's profit, with no mention of the scans waiting for them.
+        // The queue counts are the same read the menu badges use, so this adds
+        // no query a dashboard was not already making.
+        if ($context->hasRole(Role::Triage) || $context->hasRole(Role::Nurse)) {
+            $panels['ward'] = [
+                'queues' => $this->visits->queueCounts($branch),
+            ];
+        }
+
+        if ($context->hasRole(Role::Midwife)) {
+            $panels['maternity'] = [
+                'queues' => $this->visits->queueCounts($branch),
+            ];
+        }
+
+        if ($context->hasRole(Role::Radiographer) && $this->radiology !== null) {
+            // `worklistFor()` is what the radiology worklist screen itself
+            // reads, bounded the same way: everything due before tomorrow.
+            // Nullable like the five dependencies above it, so a wiring this
+            // panel is missing costs the panel and not the dashboard.
+            $panels['radiology'] = [
+                'pending' => \count($this->radiology->worklistFor($branch, $dayEnd)),
+            ];
+        }
+
+        if ($context->hasRole(Role::Theatre)) {
+            $panels['theatre'] = [
+                'queues' => $this->visits->queueCounts($branch),
+            ];
+        }
+
+        // "Records officer: patient and diagnosis reports, no money." They hold
+        // `reports: 'A'`, the widest grant in that row, which is correct for the
+        // reports SCREEN and was never a reason to show them the takings.
+        if ($context->hasRole(Role::Records)) {
+            $panels['records'] = [
+                'patients'     => $this->reports->patientStatistics($branch, $monthStart, $dayEnd),
+                'patientsSeen' => $this->reports->visitsSeen($branch, $dayStart, $dayEnd),
             ];
         }
 

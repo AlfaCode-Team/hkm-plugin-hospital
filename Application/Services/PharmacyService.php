@@ -212,6 +212,16 @@ final readonly class PharmacyService implements PharmacyServiceContract
                     // what the patient will still owe. Telling somebody who may
                     // leave owing 40,000 to pay 40,000 is the mistake this
                     // sentence is written to avoid.
+                    // The consultation and the lab tests, which are paid in
+                    // full before anything else — named, because "still to pay"
+                    // on a part-payable bill reads as the whole balance and
+                    // sends the patient away for money they do not owe yet.
+                    'pay_first' => sprintf(
+                        'The consultation and laboratory charges on this bill have to be paid in '
+                        . 'full first — %s still to pay. The medicines go out on a part payment '
+                        . 'once they are cleared.',
+                        Money::of($decision->shortfall)->format(),
+                    ),
                     default   => sprintf(
                         'This prescription is not released yet — %s still to pay. Send the patient to the cashier first.',
                         Money::of($decision->shortfall)->format(),
@@ -395,6 +405,10 @@ final readonly class PharmacyService implements PharmacyServiceContract
                 'paid'        => $row['bill_paid'] ?? 0,
                 'balance'     => $row['balance'] ?? 0,
                 'released_at' => $row['bill_released_at'] ?? null,
+                // The gated charges. Omitting it does not fail loudly —
+                // the gate reads an absent key as "nothing must be paid
+                // in full" and releases on any payment at all.
+                'pay_first'   => $row['bill_pay_first'] ?? 0,
             ];
 
             $decision = ReleaseGate::decide($bill, $percent);

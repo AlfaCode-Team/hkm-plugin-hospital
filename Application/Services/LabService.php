@@ -96,6 +96,10 @@ final readonly class LabService implements LabServiceContract
                 'paid'        => $row['bill_paid'] ?? 0,
                 'balance'     => $row['balance'] ?? 0,
                 'released_at' => $row['bill_released_at'] ?? null,
+                // The gated charges. Omitting it does not fail loudly —
+                // the gate reads an absent key as "nothing must be paid
+                // in full" and releases on any payment at all.
+                'pay_first'   => $row['bill_pay_first'] ?? 0,
             ];
 
             $decision = ReleaseGate::decide($bill, $percent);

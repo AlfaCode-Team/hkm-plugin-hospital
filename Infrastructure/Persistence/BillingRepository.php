@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Plugins\Hospital\Infrastructure\Persistence;
 
 use Plugins\Hospital\Application\Context\WriteStamp;
+use Plugins\Hospital\Domain\ValueObjects\BillItemType;
 
 /**
  * `hms_bills`, `hms_bill_items` and `hms_payments` — SRS 5.9.
@@ -46,17 +47,21 @@ final class BillingRepository extends HospitalRepository
     public function find(string $id, ?string $branchId): ?array
     {
         return $this->guard('read a bill', function () use ($id, $branchId): ?array {
-            $sql    = 'SELECT * FROM hms_bills WHERE id = :id';
-            $params = ['id' => $id];
+            [$types, $typeParams] = self::inClause('pif', BillItemType::paidInFullValues());
+
+            $sql    = 'SELECT b.*, ' . self::payInFullSelect($types) . ' FROM hms_bills b WHERE b.id = :id';
+            $params = $typeParams + ['id' => $id];
 
             if ($branchId !== null) {
-                $sql             .= ' AND branch_id = :branch';
+                $sql             .= ' AND b.branch_id = :branch';
                 $params['branch'] = $branchId;
             }
 
             $row = $this->db->queryOne($sql, $params);
 
-            return $row === null ? null : self::normalise($row, ['is_counter_sale'], self::MONEY);
+            return $row === null
+                ? null
+                : self::normalise($row, ['is_counter_sale'], [...self::MONEY, 'pay_first']);
         });
     }
 
@@ -72,16 +77,50 @@ final class BillingRepository extends HospitalRepository
     public function findForVisit(string $visitId, ?string $branchId): ?array
     {
         return $this->guard('read a visit\'s bill', function () use ($visitId, $branchId): ?array {
-            [$where, $params] = $this->liveIn($branchId);
+            [$where, $params]       = $this->liveIn($branchId, 'b');
+            [$types, $typeParams]   = self::inClause('pif', BillItemType::paidInFullValues());
 
             $row = $this->db->queryOne(
-                'SELECT * FROM hms_bills WHERE visit_id = :visit AND ' . $where
-                . ' ORDER BY created_at DESC, rev DESC, id DESC' . $this->dialect()->page(1),
-                $params + ['visit' => $visitId],
+                'SELECT b.*, ' . self::payInFullSelect($types) . ' FROM hms_bills b'
+                . ' WHERE b.visit_id = :visit AND ' . $where
+                . ' ORDER BY b.created_at DESC, b.rev DESC, b.id DESC' . $this->dialect()->page(1),
+                $params + $typeParams + ['visit' => $visitId],
             );
 
-            return $row === null ? null : self::normalise($row, ['is_counter_sale'], self::MONEY);
+            return $row === null
+                ? null
+                : self::normalise($row, ['is_counter_sale'], [...self::MONEY, 'pay_first']);
         });
+    }
+
+    /**
+     * The `pay_first` column every bill read carries: what must be settled IN
+     * FULL before the laboratory and the pharmacy will work.
+     *
+     * ── WHY IT RIDES ON THE BILL ROW AND NOT A PARAMETER ───────────────────
+     * {@see ReleaseGate::decide()} is asked in six places across three
+     * services. Passing this in would mean six call sites to change and six
+     * chances for the next one to forget — and a gate that forgets this reads
+     * as a hospital releasing lab work nobody paid for. On the row, the rule
+     * travels with the thing it is about, and a caller that builds a bill array
+     * WITHOUT the column (a test fixture, a sync payload) simply gets the
+     * behaviour that predates this: no pay-in-full requirement at all.
+     *
+     * A correlated subquery rather than a join because a bill has exactly one
+     * row here and a join would need a GROUP BY on every column of
+     * `hms_bills` — which is portable only by accident. `COALESCE` because a
+     * bill with no items at all returns NULL, not 0, on every driver.
+     *
+     * Voided items are excluded for the reason the class note gives: voiding
+     * unwinds the charge, so a voided lab line is not money anybody owes.
+     */
+    private static function payInFullSelect(string $boundTypes): string
+    {
+        return 'COALESCE(('
+            . 'SELECT SUM(i.line_total) FROM hms_bill_items i'
+            . ' WHERE i.bill_id = b.id AND i.is_voided = 0'
+            . ' AND i.item_type IN (' . $boundTypes . ')'
+            . '), 0) AS pay_first';
     }
 
     /**

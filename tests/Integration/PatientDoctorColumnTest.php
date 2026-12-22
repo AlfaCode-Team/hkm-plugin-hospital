@@ -134,6 +134,16 @@ final class PatientDoctorColumnTest extends TestCase
             'service_ids' => [$this->consultation],
         ]);
 
+        // The consultation charged above IS the door fee — `open()` adopts it —
+        // so it is paid before the doctor opens the visit, which is the order
+        // the hospital works in. Without this the doctor is refused, and what
+        // this test is about is the doctor COLUMN, not the gate.
+        $this->hms->billing()->pay(
+            $cashier,
+            (string) $this->hms->billing()->forVisit($cashier, (string) $visit['visit']['id'])['bill']['id'],
+            ['amount' => 20_000],
+        );
+
         $this->hms->visits()->saveConsultation($doctor, (string) $visit['visit']['id'], [
             'diagnosis' => 'Malaria',
             'notes'     => 'Treat.',

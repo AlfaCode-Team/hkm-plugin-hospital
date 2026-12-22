@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Plugins\Hospital\Infrastructure\Persistence;
 
+use Plugins\Hospital\Domain\ValueObjects\BillItemType;
+
 use Plugins\Hospital\Application\Context\WriteStamp;
 
 /**
@@ -25,6 +27,33 @@ final class OrderRepository extends HospitalRepository
         return 'hms_lab_orders';
     }
 
+    /**
+     * `bill_pay_first` — the charges on the joined bill that must be settled in
+     * FULL before the work is handed over. See
+     * {@see \Plugins\Hospital\Domain\ValueObjects\BillItemType::mustBePaidInFull()}.
+     *
+     * A correlated subquery rather than another LEFT JOIN: joining
+     * `hms_bill_items` would multiply the queue's rows by the bill's lines and
+     * then need a GROUP BY over every selected column, which is portable only by
+     * accident. The types are inlined rather than bound because they are enum
+     * cases — this method is the only caller and PHP, not a request, supplies
+     * them — and because both queues already bind a dozen names and a thirteenth
+     * that has to be threaded through two different parameter arrays is a
+     * `HY093` waiting to happen.
+     */
+    private static function payInFullSelect(): string
+    {
+        $types = implode(', ', array_map(
+            static fn (string $value): string => "'" . $value . "'",
+            BillItemType::paidInFullValues(),
+        ));
+
+        return 'COALESCE(('
+            . 'SELECT SUM(i.line_total) FROM hms_bill_items i'
+            . ' WHERE i.bill_id = b.id AND i.is_voided = 0'
+            . ' AND i.item_type IN (' . $types . ')'
+            . '), 0) AS bill_pay_first';
+    }
     // ── Laboratory (FR-4.1 … FR-4.6) ─────────────────────────────────────────
 
     /**
@@ -146,7 +175,14 @@ final class OrderRepository extends HospitalRepository
                 // three again once it has the verdict, so the row a screen sees
                 // gains one word rather than three columns of arithmetic.
                 . ' b.id AS bill_id, b.status AS bill_status, b.balance,'
-                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at'
+                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at,'
+                // WHAT MUST BE PAID IN FULL before this work is
+                // released, summed from the bill's own lines. Without
+                // it `ReleaseGate` reads zero and releases a lab test
+                // on a token payment, which is the opposite of the
+                // rule — and it reads zero SILENTLY, because an absent
+                // key is how a fixture says "no gated charges".
+                . ' ' . self::payInFullSelect()
                 . ' FROM hms_lab_orders o'
                 . ' INNER JOIN hms_patients p ON p.id = o.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = o.visit_id'
@@ -156,7 +192,7 @@ final class OrderRepository extends HospitalRepository
                 $params + $statusParams + ['billlive' => 0],
             );
 
-            return self::normaliseAll($rows, [], ['age_years', 'balance']);
+            return self::normaliseAll($rows, [], ['age_years', 'balance', 'bill_pay_first']);
         });
     }
 
@@ -432,7 +468,14 @@ final class OrderRepository extends HospitalRepository
                 // See `labQueue()` above: the deposit rule needs the total and
                 // what has been paid, not just what is left.
                 . ' b.id AS bill_id, b.status AS bill_status, b.balance,'
-                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at'
+                . ' b.total AS bill_total, b.paid AS bill_paid, b.released_at AS bill_released_at,'
+                // WHAT MUST BE PAID IN FULL before this work is
+                // released, summed from the bill's own lines. Without
+                // it `ReleaseGate` reads zero and releases a lab test
+                // on a token payment, which is the opposite of the
+                // rule — and it reads zero SILENTLY, because an absent
+                // key is how a fixture says "no gated charges".
+                . ' ' . self::payInFullSelect()
                 . ' FROM hms_prescriptions pr'
                 . ' INNER JOIN hms_patients p ON p.id = pr.patient_id'
                 . ' INNER JOIN hms_visits v ON v.id = pr.visit_id'
@@ -442,7 +485,7 @@ final class OrderRepository extends HospitalRepository
                 $params + ['pending' => 'pending', 'billlive' => 0],
             );
 
-            return self::normaliseAll($rows, [], ['balance']);
+            return self::normaliseAll($rows, [], ['balance', 'bill_pay_first']);
         });
     }
 }

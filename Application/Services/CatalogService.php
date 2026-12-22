@@ -403,12 +403,19 @@ final readonly class CatalogService implements CatalogServiceContract
                     $id = Uuid::v4()->value;
                     $this->catalog->insert($kind, ['id' => $id, 'is_active' => 1] + $columns, $stamp);
 
-                    // A CSV carries no result fields, so an imported test used
-                    // to arrive unreportable. Only on the INSERT branch: a
-                    // re-run of the same file must not resurrect fields an
-                    // administrator has since replaced.
+                    // WHAT THE TEST REPORTS. The CSV may now carry it — a
+                    // `result_fields` column of "Sickling:boolean" — and a file
+                    // that says nothing still gets the generic set, so an
+                    // imported test is never unreportable.
+                    //
+                    // Only on the INSERT branch: a re-run of the same file must
+                    // not resurrect fields an administrator has since replaced.
                     if ($kind === CatalogKind::LabTest) {
-                        foreach ($this->defaultResultFields() as $order => $field) {
+                        $fields = \is_array($row['result_fields'] ?? null) && $row['result_fields'] !== []
+                            ? $row['result_fields']
+                            : $this->defaultResultFields();
+
+                        foreach ($fields as $order => $field) {
                             $this->catalog->insertField([
                                 'id'          => Uuid::v4()->value,
                                 'lab_test_id' => $id,

@@ -20,8 +20,8 @@ namespace Plugins\Hospital\Domain\ValueObjects;
  * domain object that wrote their copy for them would be a domain object
  * deciding what a screen says.
  *
- *   allowed    paid | approved | deposit
- *   refused    no_bill | voided | owing
+ *   allowed    paid | approved | deposit | part_paid
+ *   refused    no_bill | voided | owing | pay_first
  */
 final readonly class ReleaseDecision
 {
@@ -58,6 +58,12 @@ final readonly class ReleaseDecision
     /** True when paying `shortfall` would release the work. */
     public function payable(): bool
     {
-        return !$this->allowed && $this->because === 'owing';
+        // ASKED OF THE MONEY, NOT OF THE WORD. This used to read
+        // `because === 'owing'`, which silently answered "no" the day a second
+        // refusal that money fixes was added (`pay_first`) — and answering no
+        // means a screen that shows no shortfall and a cashier with no number
+        // to collect. The two refusals money cannot fix carry a zero
+        // shortfall by construction, so the amount is the whole question.
+        return !$this->allowed && $this->shortfall > 0;
     }
 }

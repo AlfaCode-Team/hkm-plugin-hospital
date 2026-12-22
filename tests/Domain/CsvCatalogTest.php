@@ -122,6 +122,75 @@ final class CsvCatalogTest extends TestCase
         self::assertSame(25000, $rows[0]['price']);
     }
 
+    // ── result_fields: what an imported lab test reports ─────────────────────
+
+    public function test_a_lab_test_csv_can_say_what_the_test_reports(): void
+    {
+        $csv = "name,price,result_fields\n"
+             . "Sickling test,8000,Sickling:boolean\n"
+             . "Full blood count,25000,Haemoglobin:numeric:g/dL:12:16|White cells:numeric:x10^9/L|Comment:text";
+
+        ['rows' => $rows, 'errors' => $errors] = CsvCatalog::parse(CatalogKind::LabTest, $csv);
+
+        self::assertSame([], $errors);
+
+        self::assertSame(
+            [['field_name' => 'Sickling', 'result_type' => 'boolean']],
+            $rows[0]['result_fields'],
+        );
+
+        // Order is the order written, because that is the order the laboratory
+        // reads them off the bench.
+        self::assertSame([
+            ['field_name' => 'Haemoglobin', 'result_type' => 'numeric', 'unit' => 'g/dL',
+             'normal_min' => 12.0, 'normal_max' => 16.0],
+            ['field_name' => 'White cells', 'result_type' => 'numeric', 'unit' => 'x10^9/L'],
+            ['field_name' => 'Comment', 'result_type' => 'text'],
+        ], $rows[1]['result_fields']);
+    }
+
+    public function test_a_field_with_no_type_reports_free_text(): void
+    {
+        ['rows' => $rows, 'errors' => $errors] = CsvCatalog::parse(
+            CatalogKind::LabTest,
+            "name,price,result_fields\nUrinalysis,10000,Appearance",
+        );
+
+        self::assertSame([], $errors);
+        self::assertSame('text', $rows[0]['result_fields'][0]['result_type']);
+    }
+
+    public function test_a_lab_test_csv_without_the_column_is_still_accepted(): void
+    {
+        // Every file written before the column existed. The import gives those
+        // tests the generic set rather than nothing — see `CatalogService::import()`.
+        ['rows' => $rows, 'errors' => $errors] = CsvCatalog::parse(
+            CatalogKind::LabTest,
+            "name,price\nMalaria slide,15000",
+        );
+
+        self::assertSame([], $errors);
+        self::assertArrayNotHasKey('result_fields', $rows[0]);
+    }
+
+    public function test_an_unreadable_result_field_rejects_the_line_rather_than_half_the_test(): void
+    {
+        // A laboratory given half of what the file said reports half of what
+        // the doctor ordered, so the LINE is refused and named.
+        ['rows' => $rows, 'errors' => $errors] = CsvCatalog::parse(
+            CatalogKind::LabTest,
+            "name,price,result_fields\n"
+            . "Good test,8000,Sickling:boolean\n"
+            . "Bad type,9000,Sickling:yesno\n"
+            . "Range on a word,9000,Appearance:text:::5:9",
+        );
+
+        self::assertCount(1, $rows);
+        self::assertSame('Good test', $rows[0]['name']);
+        self::assertCount(2, $errors);
+        self::assertStringContainsString('unknown type', $errors[0]['message']);
+        self::assertStringContainsString('only a numeric field has', $errors[1]['message']);
+    }
     public function test_each_catalogue_asks_for_its_own_columns(): void
     {
         $procedures = CsvCatalog::parse(CatalogKind::Procedure, "name,price,notes\nWound dressing,15000,clean");

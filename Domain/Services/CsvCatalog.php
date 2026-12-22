@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Plugins\Hospital\Domain\Services;
 
 use Plugins\Hospital\Domain\ValueObjects\CatalogKind;
+use Plugins\Hospital\Domain\ValueObjects\LabResultType;
 use Plugins\Hospital\Domain\ValueObjects\Money;
 
 /**
@@ -37,7 +38,7 @@ final class CsvCatalog
         ],
         'lab-tests'  => [
             'required' => ['name', 'price'],
-            'optional' => ['sample_type', 'notes'],
+            'optional' => ['sample_type', 'notes', 'result_fields'],
         ],
         'procedures' => [
             'required' => ['name', 'price'],
@@ -143,6 +144,98 @@ final class CsvCatalog
      * @return array<string, mixed>
      * @throws \DomainException
      */
+    /**
+     * `result_fields` — what an imported lab test reports, from one CSV cell.
+     *
+     * ── WHY THE CSV CARRIES THEM AT ALL ────────────────────────────────────
+     * "Tests created earlier, or imported from CSV, cannot be given result
+     * fields, so the laboratory cannot enter results. Please add Result fields
+     * to the Edit form, and let the CSV import carry them."
+     *
+     * An imported test was given a generic default set so it was at least
+     * reportable, which is not the same as reporting the right thing: a
+     * sickling test reports "Sickling", and nobody imports two hundred tests in
+     * order to open two hundred forms and say so.
+     *
+     * ── THE SHAPE, AND WHY IT IS THIS ONE ──────────────────────────────────
+     *
+     *   Sickling:boolean | Haemoglobin:numeric:g/dL:12:16 | Comment:text
+     *
+     * `|` between fields and `:` within one, because a spreadsheet writes a
+     * cell containing a comma as a quoted cell and operators then lose the
+     * quotes when they edit it by hand — and a semicolon is what some locales
+     * use as the CSV delimiter itself. Parts after the name are positional and
+     * every one is optional: type, unit, low, high.
+     *
+     * A field this cannot read is a REFUSAL and not a silent skip, because a
+     * laboratory that is given half of what the file said reports half of what
+     * the doctor ordered. The line number comes from the parser above.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function resultFields(string $value): array
+    {
+        $out = [];
+
+        foreach (explode('|', $value) as $index => $spec) {
+            $parts = array_map(trim(...), explode(':', $spec));
+            $name  = (string) ($parts[0] ?? '');
+
+            if ($name === '') {
+                throw new \DomainException(sprintf(
+                    'result_fields entry %d has no name. Write "Sickling:boolean", separating fields with |.',
+                    $index + 1,
+                ));
+            }
+
+            $type = ($parts[1] ?? '') === '' ? 'text' : strtolower((string) $parts[1]);
+
+            if (LabResultType::tryFrom($type) === null) {
+                throw new \DomainException(sprintf(
+                    'result_fields entry "%s" asks for an unknown type "%s". Use one of: %s.',
+                    $name,
+                    $type,
+                    implode(', ', array_column(LabResultType::cases(), 'value')),
+                ));
+            }
+
+            $field = ['field_name' => $name, 'result_type' => $type];
+
+            if (($parts[2] ?? '') !== '') {
+                $field['unit'] = (string) $parts[2];
+            }
+
+            // The range, which only means anything on a number. Given on a
+            // boolean or a free-text field it is a mistake worth naming: a
+            // "normal range" on a yes/no answer is somebody mis-reading the
+            // format, and ignoring it would hide that.
+            foreach (['normal_min' => 3, 'normal_max' => 4] as $key => $at) {
+                if (($parts[$at] ?? '') === '') {
+                    continue;
+                }
+
+                if ($type !== LabResultType::Numeric->value) {
+                    throw new \DomainException(sprintf(
+                        'result_fields entry "%s" gives a normal range, which only a numeric field has.',
+                        $name,
+                    ));
+                }
+
+                if (!is_numeric($parts[$at])) {
+                    throw new \DomainException(sprintf(
+                        'result_fields entry "%s" has a normal range that is not a number.',
+                        $name,
+                    ));
+                }
+
+                $field[$key] = (float) $parts[$at];
+            }
+
+            $out[] = $field;
+        }
+
+        return $out;
+    }
     private static function row(CatalogKind $kind, array $row, array $spec): array
     {
         $name = trim((string) ($row['name'] ?? ''));
@@ -177,6 +270,7 @@ final class CsvCatalog
             $out[$key] = match ($column) {
                 'price', 'sell_price', 'buy_price' => Money::parse($value, $column)->amount,
                 'reorder_level'                    => self::count($value),
+                'result_fields'                    => self::resultFields($value),
                 default                            => $value,
             };
         }

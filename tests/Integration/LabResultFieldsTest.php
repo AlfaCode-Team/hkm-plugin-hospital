@@ -317,6 +317,33 @@ final class LabResultFieldsTest extends TestCase
 
         self::assertSame(['Parasites seen'], $names);
     }
+    public function test_an_imported_lab_test_reports_what_the_csv_said(): void
+    {
+        // "Please add Result fields to the Edit form, and let the CSV import
+        // carry them." A generic default made an imported test reportable; it
+        // did not make it report the right thing, and nobody imports two
+        // hundred tests in order to open two hundred forms and say so.
+        $csv = "name,price,sample_type,result_fields\n"
+             . "Sickling test,8000,blood,Sickling:boolean\n"
+             . "Haemogram,25000,blood,Haemoglobin:numeric:g/dL:12:16|Comment:text\n";
+
+        self::assertSame(2, (int) $this->hms->catalog()->import($this->admin, CatalogKind::LabTest, ['csv' => $csv])['imported']);
+
+        $sickling = $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $this->idOf('Sickling test'))['fields'];
+
+        self::assertSame(['Sickling'], array_column($sickling, 'field_name'));
+        self::assertSame('boolean', (string) $sickling[0]['result_type']);
+
+        $haemogram = $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $this->idOf('Haemogram'))['fields'];
+
+        self::assertSame(['Haemoglobin', 'Comment'], array_column($haemogram, 'field_name'));
+        self::assertSame('g/dL', (string) $haemogram[0]['unit']);
+        self::assertSame(12.0, (float) $haemogram[0]['normal_min']);
+        self::assertSame(16.0, (float) $haemogram[0]['normal_max']);
+
+        // And the laboratory can report against it, which is the whole point.
+        self::assertSame([], $this->hms->catalog()->fieldLoss($this->admin));
+    }
     public function test_an_imported_lab_test_is_reportable_and_a_rerun_does_not_resurrect_the_default(): void
     {
         $csv = "name,price,sample_type\nTyphoid (Widal),20000,blood\n";

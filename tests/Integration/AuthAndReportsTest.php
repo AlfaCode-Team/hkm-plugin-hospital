@@ -455,6 +455,91 @@ final class AuthAndReportsTest extends TestCase
         self::assertSame('2026-11-18', $panels['shiftNow']['businessDate']);
     }
 
+    // ── WHO THE DASHBOARD SHOWS MONEY TO ────────────────────────────────────
+    //
+    // REPORTED FAULT: "The radiographer, theatre, midwife and records officer
+    // see money taken today, the month's performance, sales and best-selling
+    // medicines. This belongs to the owner."
+
+    public function test_a_radiographer_is_shown_their_worklist_and_no_money(): void
+    {
+        $panels = $this->hms->reports()->dashboard(
+            $this->hms->user('okwir', [Role::Radiographer]),
+            [],
+        );
+
+        // The money, gone — all four panels the radiographer was being shown.
+        self::assertArrayNotHasKey('today', $panels, 'the takings must not be on a radiographer\'s dashboard');
+        self::assertArrayNotHasKey('month', $panels);
+        self::assertArrayNotHasKey('debt', $panels);
+        self::assertArrayNotHasKey('topMedicines', $panels);
+
+        // And their own work, which they were never shown.
+        self::assertArrayHasKey('radiology', $panels);
+        self::assertArrayHasKey('pending', $panels['radiology']);
+    }
+
+    public function test_a_midwife_a_theatre_nurse_and_a_records_officer_see_no_money(): void
+    {
+        foreach ([
+            'maternity' => Role::Midwife,
+            'theatre'   => Role::Theatre,
+            'records'   => Role::Records,
+        ] as $panel => $role) {
+            $panels = $this->hms->reports()->dashboard(
+                $this->hms->user('staff_' . $role->value, [$role]),
+                [],
+            );
+
+            self::assertArrayNotHasKey('today', $panels, $role->value . ' is shown the takings');
+            self::assertArrayNotHasKey('month', $panels, $role->value . ' is shown the month');
+            self::assertArrayNotHasKey('debt', $panels, $role->value . ' is shown the debts');
+            self::assertArrayHasKey($panel, $panels, $role->value . ' has no panel of their own');
+        }
+    }
+
+    public function test_a_cashier_sees_the_takings_and_the_debts_but_not_the_business(): void
+    {
+        $panels = $this->hms->reports()->dashboard(
+            $this->hms->user('nalwoga', [Role::Cashier]),
+            [],
+        );
+
+        // "Cashier: money taken today and unpaid bills."
+        self::assertArrayHasKey('today', $panels);
+        self::assertArrayHasKey('debt', $panels);
+
+        // The month's performance and the best-selling medicines are the
+        // owner's, and a cashier's `today` is their own shift either way —
+        // `Scope::OwnShift` in the matrix.
+        self::assertArrayNotHasKey('month', $panels);
+        self::assertArrayNotHasKey('topMedicines', $panels);
+        self::assertArrayNotHasKey('staffOnShift', $panels);
+    }
+
+    public function test_an_owner_still_sees_everything(): void
+    {
+        $panels = $this->hms->reports()->dashboard($this->hms->owner, []);
+
+        foreach (['today', 'month', 'debt', 'topMedicines', 'lowStock', 'patientsSeen', 'staffOnShift'] as $panel) {
+            self::assertArrayHasKey($panel, $panels, 'the owner lost ' . $panel);
+        }
+    }
+
+    public function test_several_roles_see_the_combined_set(): void
+    {
+        // "A person with several roles sees the combined set." The 20 December
+        // test run was done by one staff member holding four roles at once, so
+        // this is the normal case at a small hospital and not a corner.
+        $panels = $this->hms->reports()->dashboard(
+            $this->hms->user('many_hats', [Role::Radiographer, Role::Cashier]),
+            [],
+        );
+
+        self::assertArrayHasKey('radiology', $panels, 'the radiographer half');
+        self::assertArrayHasKey('today', $panels, 'the cashier half');
+        self::assertArrayNotHasKey('month', $panels, 'neither half is administrative');
+    }
     private function userNamed(string $username): string
     {
         foreach ($this->hms->admin()->users($this->hms->owner) as $user) {

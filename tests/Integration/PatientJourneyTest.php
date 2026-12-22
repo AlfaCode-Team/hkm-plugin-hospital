@@ -123,6 +123,21 @@ final class PatientJourneyTest extends TestCase
         self::assertSame('waiting_doctor', $vitals['visit']['status']);
         self::assertSame([], $this->hms->visits()->queue($this->triage, 'triage'));
 
+        // ── 2b. THE CONSULTATION FEE, AT THE CASHIER, BEFORE THE DOCTOR ──────
+        //
+        // 4.1 step 1 charges the fee and the doctor's gate holds the patient
+        // until it is cleared. This journey used to walk straight past it: the
+        // consultation was charged through `service_ids`, which raised the line
+        // but named no door fee, so `feeOutstanding()` read zero and the doctor
+        // opened a visit nobody had paid for. `VisitService::open()` now adopts
+        // a charged consultation as the gate, so the journey pays here — which
+        // is where the hospital always said the money changes hands.
+        $atTheDoor = $this->hms->billing()->forVisit($this->cashier, $visitId);
+
+        $this->hms->billing()->pay($this->cashier, (string) $atTheDoor['bill']['id'], [
+            'amount' => 20_000,
+        ]);
+
         // ── 3. Doctor (4.1 step 3) ───────────────────────────────────────────
         $queue = $this->hms->visits()->queue($this->doctor, 'doctor');
 
@@ -215,14 +230,19 @@ final class PatientJourneyTest extends TestCase
 
         // 20,000 consultation + 15,000 test + 24 × 500 medicine.
         self::assertSame(47_000, (int) $bill['bill']['total']);
-        self::assertSame('open', $bill['bill']['status']);
+        // PARTIAL, not open: the 20,000 consultation was paid at the door in
+        // step 2b, because the doctor's gate does not let the patient through
+        // until it is. The bill is one bill for the whole visit, so what is
+        // left here is the work done after the consultation.
+        self::assertSame('partial', $bill['bill']['status']);
+        self::assertSame(27_000, (int) $bill['bill']['balance']);
 
         // FR-9.1: "The cashier sees the full bill on one screen."
         self::assertCount(3, $bill['items']);
 
         $paid = $this->hms->billing()->pay($this->cashier, (string) $bill['bill']['id'], [
-            'amount'   => 47_000,
-            'tendered' => 50_000,
+            'amount'   => 27_000,
+            'tendered' => 30_000,
         ]);
 
         self::assertSame(3_000, $paid['change']);
@@ -233,7 +253,9 @@ final class PatientJourneyTest extends TestCase
         $receipt = $paid['receipt']['text'];
 
         self::assertStringContainsString('Red Sea Specialized Medical Service', $receipt);
-        self::assertStringContainsString('RS-R000001', $receipt);
+        // R000002: the consultation was receipted at the door in step 2b, so
+        // this is the visit's SECOND receipt.
+        self::assertStringContainsString('RS-R000002', $receipt);
         self::assertStringContainsString('Amina Nakato', $receipt);
         self::assertStringContainsString('UGX 47,000', $receipt);
         self::assertStringContainsString('UGX 3,000', $receipt, 'the change is not on the receipt');
@@ -469,6 +491,109 @@ final class PatientJourneyTest extends TestCase
         self::assertSame(20_000, (int) $visit['bill']['balance']);
     }
 
+    public function test_a_consultation_charged_as_an_ordinary_line_still_gates_the_door(): void
+    {
+        // THE LOOPHOLE. `service_ids` raises the charge; `consultation_service_id`
+        // says which line is the fee AT THE DOOR. Reception that charged a
+        // consultation and named nothing produced a visit with the money on the
+        // bill and no gate on it, so the patient reached the doctor unpaid.
+        $patient = (string) $this->hms->patients()->register($this->cashier, ['full_name' => 'Grace Apio'])['patient']['id'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'  => $patient,
+            'type'        => 'opd',
+            'service_ids' => [$this->catalogue['Consultation']],
+        ]);
+
+        // ADOPTED: the charged consultation became the gate, snapshot and all.
+        self::assertSame($this->catalogue['Consultation'], $visit['visit']['consultation_service_id']);
+        self::assertSame(20_000, $visit['visit']['consultation_fee']);
+        self::assertSame(20_000, $visit['visit']['feeOutstanding']);
+
+        // Charged ONCE — the adoption must not raise a second line.
+        self::assertSame(20_000, (int) $visit['bill']['total']);
+
+        $refused = false;
+
+        try {
+            $this->hms->visits()->saveConsultation($this->doctor, (string) $visit['visit']['id'], [
+                'diagnosis' => 'Malaria',
+            ]);
+        } catch (\DomainException $e) {
+            $refused = true;
+            self::assertStringContainsString('has not been cleared', $e->getMessage());
+        }
+
+        self::assertTrue($refused, 'the doctor opened a visit whose consultation was never paid');
+    }
+
+    public function test_an_outpatient_opened_from_the_form_with_the_box_left_empty_is_refused(): void
+    {
+        // THE REPORTED FAULT. The console posts a required field even when it
+        // is blank, so an empty `consultation_service_id` is a person who was
+        // shown the box and saved without choosing.
+        $patient = (string) $this->hms->patients()->register($this->cashier, ['full_name' => 'Betty Among'])['patient']['id'];
+
+        $this->expectExceptionMessage('Choose a consultation.');
+
+        $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient,
+            'type'                    => 'opd',
+            'consultation_service_id' => '',
+        ]);
+    }
+
+    public function test_a_walk_in_may_still_be_opened_with_the_box_left_empty(): void
+    {
+        // A lab-only attendance and a dressing change have no consultation to
+        // charge, and the form leaves the box optional for them. The refusal
+        // above must not reach this.
+        $patient = (string) $this->hms->patients()->register($this->cashier, ['full_name' => 'Peter Oloya'])['patient']['id'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id'              => $patient,
+            'type'                    => 'walk_in',
+            'consultation_service_id' => '',
+        ]);
+
+        self::assertNull($visit['visit']['consultation_service_id']);
+        self::assertSame(0, $visit['visit']['feeOutstanding']);
+    }
+
+    public function test_a_visit_opened_by_another_caller_needs_no_consultation(): void
+    {
+        // An admission, a theatre list or a sync batch opens a visit without
+        // ever offering the field. That caller is not reception and owes no
+        // consultation — the key is absent, not empty.
+        $patient = (string) $this->hms->patients()->register($this->cashier, ['full_name' => 'Janet Akello'])['patient']['id'];
+
+        $visit = $this->hms->visits()->open($this->cashier, [
+            'patient_id' => $patient,
+            'type'       => 'opd',
+        ]);
+
+        self::assertNull($visit['visit']['consultation_service_id']);
+    }
+    public function test_two_consultations_on_one_visit_must_say_which_is_the_door_fee(): void
+    {
+        // Picking one here would gate the patient on a price nobody chose, so
+        // the refusal asks rather than guesses.
+        $patient = (string) $this->hms->patients()->register($this->cashier, ['full_name' => 'Moses Okot'])['patient']['id'];
+
+        $review = (string) $this->hms->catalog()->create($this->admin, CatalogKind::Service, [
+            'name'         => 'Review',
+            'service_type' => 'consultation',
+            'price'        => 10_000,
+        ])['id'];
+
+        $this->expectExceptionMessage('This visit charges more than one consultation.');
+
+        $this->hms->visits()->open($this->cashier, [
+            'patient_id'  => $patient,
+            'type'        => 'opd',
+            'service_ids' => [$this->catalogue['Consultation'], $review],
+        ]);
+    }
     public function test_a_doctor_cannot_open_a_visit_whose_consultation_fee_is_unpaid(): void
     {
         $visit = $this->openFeeVisit();

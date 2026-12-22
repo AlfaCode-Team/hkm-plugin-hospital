@@ -575,6 +575,89 @@ final readonly class VisitService implements VisitServiceContract
         $consultationFee = 0;
         $graceWaiver     = null;
 
+        // A CONSULTATION CHARGED AS AN ORDINARY LINE IS STILL THE DOOR FEE.
+        //
+        // `service_ids` raises charges; `consultation_service_id` says which of
+        // them is the fee AT THE DOOR, and only the second one gates the
+        // doctor. A caller that charged a consultation through `service_ids`
+        // and named nothing therefore produced a visit WITH a consultation on
+        // the bill and NO gate on it — the patient paid at the cashier's
+        // convenience, or not at all, and `Visit::feeOutstanding()` read zero
+        // because there was no fee to be outstanding. Every caller in this
+        // repository's own test suite did exactly that, which is how it went
+        // unnoticed: the money was right and only the gate was missing.
+        //
+        // So a consultation found among the lines is ADOPTED as the gate. It
+        // charges nothing extra — the merge below is `array_unique` — and it is
+        // the reading that matches what reception did: they chose a
+        // consultation, just not in the box that gates the door.
+        if ($consultationId === null && $serviceIds !== []) {
+            $named = array_values(array_intersect(
+                $serviceIds,
+                array_column($this->consultationFees($context), 'id'),
+            ));
+
+            if (\count($named) > 1) {
+                // Two consultations on one visit cannot both be the door fee,
+                // and picking one here would gate on a price nobody chose.
+                throw Input::refuse(
+                    'consultation_service_id',
+                    'This visit charges more than one consultation. Say which one is the fee to '
+                    . 'be paid before the doctor sees the patient.',
+                );
+            }
+
+            $consultationId = $named[0] ?? null;
+        }
+
+        // AN EMPTY BOX IS AN ANSWER; A MISSING KEY IS NOT.
+        //
+        // The console always posts a REQUIRED field, even blank, precisely so
+        // the server is the one that refuses it — see `TenantConsole::payload()`.
+        // So `consultation_service_id` present and empty means a person stood at
+        // the Open-a-visit form, was shown the Consultation box, and saved
+        // without choosing: the reported fault, exactly.
+        //
+        // A caller that never mentions the key at all is saying something
+        // different — it is not opening a visit through that form. Admissions,
+        // theatre lists, blood-bank requests and 128 of this suite's fixture
+        // visits are all that caller, and none of them owes a consultation.
+        // Distinguishing the two is what lets the refusal be strict where a
+        // human is choosing and silent where no choice was offered.
+        if ($consultationId === null
+            && $type->needsConsultation()
+            && \array_key_exists('consultation_service_id', $input)
+        ) {
+            throw Input::refuse(
+                'consultation_service_id',
+                'Choose a consultation. An outpatient visit is opened for a doctor to see the '
+                . 'patient, and the consultation is what they pay for at the door. For a visit '
+                . 'that is not a consultation — a lab-only attendance or a dressing change — '
+                . 'open it as a walk-in instead.',
+            );
+        }
+
+        // WHY THIS SERVICE DOES NOT REFUSE A CONSULTATION-LESS OUTPATIENT
+        // WHEN THE FIELD WAS NEVER OFFERED.
+        //
+        // The reported fault — "a visit saves with none chosen" — is a RECEPTION
+        // rule, and it is enforced where reception works: the `visit.open` form
+        // marks the Consultation field required whenever the visit type needs
+        // one ({@see VisitType::needsConsultation()}).
+        //
+        // It was tried here first, and the suite showed why it does not belong
+        // here: opening a visit is also how 21 test files and the ADMISSION
+        // path scaffold a patient into a ward, a theatre list, a blood bank
+        // request or a sync batch — 128 of those opens charge nothing at all,
+        // because what is being tested is not money. A service that refused
+        // them would force a consultation charge onto every one, changing bill
+        // totals that other tests assert, and would mean an admission could not
+        // be recorded without charging a consultation the patient never had.
+        //
+        // What this service DOES guarantee is the half that is its own: a
+        // consultation present on the bill gates the door, whichever field it
+        // arrived in. That is the adoption above.
+
         if ($consultationId !== null) {
             $fees  = $this->consultationFees($context);
             $index = array_column($fees, 'price', 'id');
