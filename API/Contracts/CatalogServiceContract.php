@@ -56,4 +56,38 @@ interface CatalogServiceContract
 
     /** @return list<array<string, mixed>> FR-6.5's price history */
     public function priceHistory(HospitalContext $context, CatalogKind $kind, string $id): array;
+
+    /**
+     * Lab tests that cannot have a result entered, and whether the
+     * definitions are still on disk to put back. READ ONLY.
+     *
+     * A test gets into this state only by being edited with an empty
+     * replacement set, which {@see update()} now refuses. The report
+     * therefore finds damage done BEFORE that guard, and is safe to run
+     * against a hospital that is serving patients.
+     *
+     * @return list<array{
+     *     id: string, name: string, isActive: bool, branchId: ?string,
+     *     recoverable: bool, fields: list<array<string, mixed>>,
+     *     voidedAt: ?string, waiting: int
+     * }>
+     *     `waiting` is open orders already placed against it — the
+     *     difference between a configuration job and a laboratory holding
+     *     samples it cannot report on.
+     */
+    public function fieldLoss(HospitalContext $context): array;
+
+    /**
+     * Put back the result fields one test lost, exactly as they were.
+     *
+     * Re-inserted through the ordinary edit path, so the repair carries a
+     * real revision and the branch nodes pull it. The old voided rows stay
+     * voided: results already reported point at them.
+     *
+     * @return array<string, mixed> the test, as {@see show()} returns it
+     *
+     * @throws \DomainException the test already has fields, or has no
+     *                          voided ones to restore
+     */
+    public function restoreFields(HospitalContext $context, string $id): array;
 }

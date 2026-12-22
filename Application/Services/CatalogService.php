@@ -17,6 +17,7 @@ use Plugins\Hospital\Domain\ValueObjects\LabResultType;
 use Plugins\Hospital\Domain\ValueObjects\Uuid;
 use Plugins\Hospital\Application\Support\AuditTrail;
 use Plugins\Hospital\Infrastructure\Persistence\CatalogRepository;
+use Plugins\Hospital\Infrastructure\Persistence\OrderRepository;
 
 /**
  * SRS 5.6 — medicines, lab tests, procedures and consultation fees.
@@ -41,6 +42,14 @@ final readonly class CatalogService implements CatalogServiceContract
         private CatalogRepository $catalog,
         private AuditTrail $audit,
         private UnitOfWork $work,
+
+        /**
+         * Read ONLY, and only by {@see fieldLoss()}: how many samples are
+         * already waiting on a test that cannot report a result. The
+         * catalogue does not otherwise know about orders, and must not
+         * start to — nothing here may write one.
+         */
+        private OrderRepository $orders,
     ) {
     }
 
@@ -143,6 +152,35 @@ final readonly class CatalogService implements CatalogServiceContract
             ? $this->resultFieldsFrom($changes)
             : null;
 
+        // AN EMPTY SET REPLACES NOTHING — IT DESTROYS.
+        //
+        // Below, a non-null `$fields` voids every existing definition and then
+        // inserts the new ones. An EMPTY one therefore voids all of them and
+        // inserts none, leaving a test that `LabService::enterResults()`
+        // refuses outright ("has no result fields configured") and whose
+        // result-field picker offers nothing. The test goes on being orderable,
+        // so a doctor keeps ordering it and the laboratory cannot report any
+        // of them.
+        //
+        // It was reachable by accident, which is the worst part. The console
+        // drops a row nobody filled in (`TenantConsole::rowsPayload()`), so
+        // opening "Set result fields" and saving without typing sends
+        // `fields: []` — and the fields this test has always had were gone,
+        // with "Lab test updated." on the screen.
+        //
+        // `create()` has always guarded the same state, by falling back to
+        // `defaultResultFields()`. Here a default would be worse than a
+        // refusal: it would silently replace fields somebody configured with a
+        // single generic "Result", and the admin would believe their edit
+        // saved. So this one says no and changes nothing.
+        if ($fields === []) {
+            throw Input::refuse(
+                'fields',
+                'A lab test needs at least one result field — without one the laboratory '
+                . 'cannot report on it. Add the fields this test reports, or leave it as it is.',
+            );
+        }
+
         if ($columns === [] && $fields === null) {
             return $this->show($context, $kind, $id);
         }
@@ -171,9 +209,134 @@ final readonly class CatalogService implements CatalogServiceContract
             }
         });
 
+        // EVERY EDIT LEAVES A LINE, which until now only `create()` did.
+        //
+        // A catalogue edit changes what the hospital charges and what the
+        // laboratory can report, and it left no trace at all: when result
+        // fields were silently wiped by an empty replacement set, the audit
+        // log had nothing in it and the only record of what happened was
+        // `voided_at`/`voided_by` on the rows themselves. An owner asking
+        // "who changed this price" had no answer either.
+        //
+        // `fields` is reported as a COUNT, not as the definitions: the line
+        // says what kind of change this was and how big, and the rows
+        // themselves are the record of what they became.
+        $this->audit->record(
+            $context->branchId, $context->userId, $context->username, 'catalog.updated',
+            $kind->value, $id,
+            array_filter([
+                'name'    => (string) ($before['name'] ?? ''),
+                'changed' => implode(', ', array_keys($columns)),
+                'fields'  => $fields === null ? null : \count($fields),
+            ], static fn (mixed $v): bool => $v !== null && $v !== ''),
+            $context->ip, $this->work->stampedNow(),
+        );
+
         return $this->show($context, $kind, $id);
     }
 
+    /**
+     * Lab tests that cannot report a result, and whether they can be repaired.
+     *
+     * READ ONLY — see {@see restoreFields()} for the repair. Used by
+     * `hospital:lab:fields`, which sweeps a whole cloud, and safe to run on a
+     * hospital that is serving patients.
+     *
+     * `recoverable` is the distinction that matters. A test whose fields were
+     * voided still holds every definition on disk and can be put back exactly;
+     * a test that never had any has nothing to restore and needs an
+     * administrator to type them. {@see CatalogRepository::testsWithNoLiveFields()}
+     * explains why a row can only have arrived here one way.
+     *
+     * @return list<array{
+     *     id: string, name: string, isActive: bool, branchId: ?string,
+     *     recoverable: bool, fields: list<array<string, mixed>>,
+     *     voidedAt: ?string, waiting: int
+     * }>
+     */
+    public function fieldLoss(HospitalContext $context): array
+    {
+        $context->assertCan($this->moduleFor(CatalogKind::LabTest), AccessLevel::View);
+
+        $out = [];
+
+        foreach ($this->catalog->testsWithNoLiveFields() as $test) {
+            $id     = (string) $test['id'];
+            $fields = $this->catalog->lastVoidedFieldsOf($id);
+
+            $out[] = [
+                'id'          => $id,
+                'name'        => (string) $test['name'],
+                'isActive'    => (bool) $test['is_active'],
+                'branchId'    => $test['branch_id'] === null ? null : (string) $test['branch_id'],
+                'recoverable' => $fields !== [],
+                'fields'      => $fields,
+                'voidedAt'    => $fields === [] ? null : (string) ($fields[0]['voided_at'] ?? ''),
+                // What is stuck behind it RIGHT NOW. An orderable test with no
+                // fields is not a tidy-up job if a sample is already on the
+                // bench, and the sweep should be able to say which it is.
+                'waiting'     => $this->orders->labOpenCountForTest($id),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Put back the result fields a test lost, exactly as they were.
+     *
+     * Goes through {@see update()} rather than un-voiding the old rows, and
+     * that is the whole design:
+     *
+     *   · the rows are re-inserted with a real `WriteStamp` and a revision
+     *     reserved under the usual lock, so every branch node PULLS the repair.
+     *     Un-voiding in place would leave the old `rev` and the branches would
+     *     go on showing the test as empty.
+     *   · the restore is audited like any other edit.
+     *   · the old voided rows stay voided, which is what a normal redefinition
+     *     does. Results already reported point at them and snapshot their name,
+     *     unit and range, so history still reads correctly.
+     *
+     * Refuses a test that has live fields — there is nothing to repair and
+     * replacing a working set with an older generation would be the bug again,
+     * in reverse.
+     *
+     * @return array<string, mixed> the test, as {@see show()} returns it
+     *
+     * @throws \DomainException nothing to restore, or nothing recoverable
+     */
+    public function restoreFields(HospitalContext $context, string $id): array
+    {
+        $context->assertCan($this->moduleFor(CatalogKind::LabTest), AccessLevel::All);
+
+        $this->require($context, CatalogKind::LabTest, $id);
+
+        if ($this->catalog->fieldsOf($id) !== []) {
+            throw new \DomainException(
+                'That test already has result fields. Nothing was restored — '
+                . 'replacing them with an older set would undo a deliberate change.',
+            );
+        }
+
+        $fields = $this->catalog->lastVoidedFieldsOf($id);
+
+        if ($fields === []) {
+            throw new \DomainException(
+                'That test has no voided result fields, so it never had any to put back. '
+                . 'Add them to the lab test instead.',
+            );
+        }
+
+        return $this->update($context, CatalogKind::LabTest, $id, [
+            'fields' => array_map(static fn (array $f): array => [
+                'field_name'  => (string) $f['field_name'],
+                'unit'        => $f['unit'],
+                'normal_min'  => $f['normal_min'],
+                'normal_max'  => $f['normal_max'],
+                'result_type' => (string) $f['result_type'],
+            ], $fields),
+        ]);
+    }
     public function setActive(HospitalContext $context, CatalogKind $kind, string $id, bool $active): array
     {
         $context->assertCan($this->moduleFor($kind), AccessLevel::All);

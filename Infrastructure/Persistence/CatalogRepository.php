@@ -178,6 +178,89 @@ final class CatalogRepository extends HospitalRepository
     }
 
     /**
+     * Live lab tests that have NO live result field — SRS 4.3's broken state.
+     *
+     * A test like this is orderable and unreportable: a doctor can order it,
+     * the cashier can take the money, and `LabService::enterResults()` then
+     * refuses outright because there is nothing to report against.
+     *
+     * There is one way to arrive here, and it is not creation: `create()` and
+     * `import()` both fall back to a default field, so a test is reportable
+     * from the moment it exists. Only `update()` could empty one, by voiding
+     * every definition and inserting no replacement — see the guard it now
+     * carries. So a row returned here is damage from before that guard, and
+     * `lastVoidedFieldsOf()` is what it had.
+     *
+     * `voided` tells recovery from a lost cause: with voided rows the
+     * definitions are still on disk and can be put back; with none, the test
+     * never had any and somebody has to type them.
+     *
+     * @return list<array{id: string, name: string, is_active: int, branch_id: ?string, voided: int}>
+     */
+    public function testsWithNoLiveFields(): array
+    {
+        return $this->guard('find lab tests with no result fields', function (): array {
+            return self::normaliseAll(
+                $this->db->query(
+                    'SELECT t.id, t.name, t.is_active, t.branch_id,'
+                    . ' (SELECT COUNT(*) FROM hms_lab_test_fields f'
+                    . '   WHERE f.lab_test_id = t.id AND f.is_voided = :v1) AS voided'
+                    . ' FROM hms_lab_tests t'
+                    . ' WHERE t.is_voided = :v2'
+                    . '   AND (SELECT COUNT(*) FROM hms_lab_test_fields f2'
+                    . '         WHERE f2.lab_test_id = t.id AND f2.is_voided = :v3) = 0'
+                    . ' ORDER BY t.name ASC',
+                    ['v1' => 1, 'v2' => 0, 'v3' => 0],
+                ),
+                ['is_active'],
+                ['voided'],
+            );
+        });
+    }
+
+    /**
+     * The LAST set of result fields a test had before they were voided.
+     *
+     * Only the most recent batch, matched on `voided_at`. A test redefined
+     * several times legitimately has several generations of voided rows, and
+     * restoring all of them would resurrect definitions an administrator
+     * deliberately replaced — the one thing `update()`'s wholesale replacement
+     * exists to avoid.
+     *
+     * Voiding never touches the definition itself: {@see HospitalRepository::voidWhere()}
+     * writes only `is_voided`, the void columns and the sync tail, so every
+     * name, unit, range and type comes back exactly as it was.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function lastVoidedFieldsOf(string $labTestId): array
+    {
+        return $this->guard('read a test\'s voided result fields', function () use ($labTestId): array {
+            $last = $this->db->queryOne(
+                'SELECT MAX(voided_at) AS at FROM hms_lab_test_fields'
+                . ' WHERE lab_test_id = :test AND is_voided = :voided',
+                ['test' => $labTestId, 'voided' => 1],
+            );
+
+            $at = (string) ($last['at'] ?? '');
+
+            if ($at === '') {
+                return [];
+            }
+
+            return self::normaliseAll(
+                $this->db->query(
+                    'SELECT * FROM hms_lab_test_fields'
+                    . ' WHERE lab_test_id = :test AND is_voided = :voided AND voided_at = :at'
+                    . ' ORDER BY sort_order ASC, field_name ASC',
+                    ['test' => $labTestId, 'voided' => 1, 'at' => $at],
+                ),
+                [],
+                ['sort_order'],
+            );
+        });
+    }
+    /**
      * @param  list<string> $labTestIds
      * @return array<string, list<array<string, mixed>>>  keyed by lab_test_id
      */

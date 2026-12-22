@@ -470,6 +470,7 @@ final class Provider implements ModuleContract
             catalog: $c->make(CatalogRepository::class),
             audit:   $c->make(AuditTrail::class),
             work:    $c->make(UnitOfWork::class),
+            orders:  $c->make(OrderRepository::class),
         ));
 
         $container->bind(StockServiceContract::class, static fn($c): StockService => new StockService(

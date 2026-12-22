@@ -101,6 +101,222 @@ final class LabResultFieldsTest extends TestCase
         self::assertSame(['Haemoglobin', 'White cell count'], $names, 'a "Result" here would be the backstop firing when it should not');
     }
 
+    public function test_editing_a_test_with_an_empty_field_set_is_refused_not_obeyed(): void
+    {
+        // THE FOURTH WAY A TEST LOST ITS FIELDS, found after the three above.
+        //
+        // `update()` replaces result fields wholesale — it voids every existing
+        // definition and inserts the ones it was given — because a field is
+        // referenced by every result ever entered against it. Given an EMPTY
+        // set it did the first half and not the second, leaving a test that
+        // `enterResults()` refuses outright and whose picker offers nothing.
+        //
+        // It was reachable by accident, which is what makes it serious. The
+        // console drops a row nobody typed in, so opening "Set result fields"
+        // and pressing Save sent `fields: []` — and a test that had reported
+        // correctly for months was silently unreportable, with "Lab test
+        // updated." on the screen.
+        $id = $this->addTest('Full blood count', fields: [
+            ['field_name' => 'Haemoglobin', 'result_type' => 'numeric', 'unit' => 'g/dL'],
+            ['field_name' => 'White cell count', 'result_type' => 'numeric'],
+        ]);
+
+        $refused = false;
+
+        try {
+            $this->hms->catalog()->update($this->admin, CatalogKind::LabTest, $id, ['fields' => []]);
+        } catch (\Throwable $e) {
+            $refused = true;
+            self::assertMatchesRegularExpression('/at least one result field/i', $e->getMessage());
+        }
+
+        self::assertTrue($refused, 'an empty field set wiped the test instead of being refused');
+
+        // AND NOTHING WAS VOIDED ON THE WAY TO THE REFUSAL. A refusal that
+        // still emptied the table would be the same bug with better manners.
+        $names = array_column(
+            $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $id)['fields'],
+            'field_name',
+        );
+
+        self::assertSame(['Haemoglobin', 'White cell count'], $names);
+    }
+
+    public function test_a_catalogue_edit_leaves_an_audit_line(): void
+    {
+        // Until now only `create()` audited. A catalogue edit changes what the
+        // hospital charges and what the laboratory can report, and it left no
+        // trace at all — which is why the field wipe was invisible: the audit
+        // log had nothing in it, and the only record was `voided_at` on the
+        // rows. An owner asking "who changed this price" had no answer either.
+        $id = $this->addTest('Malaria slide', fields: [
+            ['field_name' => 'Parasites seen', 'result_type' => 'boolean'],
+        ]);
+
+        $this->hms->catalog()->update($this->admin, CatalogKind::LabTest, $id, ['price' => 9000]);
+
+        $lines = $this->hms->rows(
+            'SELECT action, entity_id, details FROM hms_audit_log'
+            . " WHERE action = 'catalog.updated' AND entity_id = :id",
+            ['id' => $id],
+        );
+
+        self::assertCount(1, $lines);
+        self::assertStringContainsString('price', (string) $lines[0]['details']);
+
+        // The line records the SHAPE of the change, never the definitions
+        // themselves — the rows are the record of what they became.
+        $this->hms->catalog()->update($this->admin, CatalogKind::LabTest, $id, ['fields' => [
+            ['field_name' => 'Parasites seen', 'result_type' => 'boolean'],
+            ['field_name' => 'Parasite density', 'result_type' => 'numeric'],
+        ]]);
+
+        $after = $this->hms->rows(
+            'SELECT details FROM hms_audit_log'
+            . " WHERE action = 'catalog.updated' AND entity_id = :id ORDER BY rowid DESC",
+            ['id' => $id],
+        );
+
+        self::assertStringContainsString('"fields":2', (string) $after[0]['details']);
+    }
+    // ── Finding and repairing tests damaged BEFORE the guard existed ────────
+
+    public function test_field_loss_finds_a_wiped_test_and_says_what_it_can_put_back(): void
+    {
+        $id = $this->addTest('Full blood count', fields: [
+            ['field_name' => 'Haemoglobin', 'result_type' => 'numeric', 'unit' => 'g/dL',
+             'normal_min' => 12.0, 'normal_max' => 16.0],
+            ['field_name' => 'White cell count', 'result_type' => 'numeric', 'unit' => 'cells/µL'],
+        ]);
+
+        // The damage as it was actually done: every field voided, nothing
+        // inserted. `update()` refuses this now, so the only way to produce the
+        // historical state is to write it directly — which is exactly what a
+        // database recovered from before the guard looks like.
+        $this->hms->execute(
+            'UPDATE hms_lab_test_fields SET is_voided = 1, void_reason = :why, voided_at = :at'
+            . ' WHERE lab_test_id = :id AND is_voided = 0',
+            ['why' => 'Result fields redefined', 'at' => '2026-12-20 09:15:00', 'id' => $id],
+        );
+
+        $loss = $this->hms->catalog()->fieldLoss($this->admin);
+
+        self::assertCount(1, $loss);
+        self::assertSame($id, $loss[0]['id']);
+        self::assertSame('Full blood count', $loss[0]['name']);
+        self::assertTrue($loss[0]['recoverable'], 'the definitions are still on disk');
+        self::assertTrue($loss[0]['isActive'], 'it is still orderable, which is what makes it urgent');
+        self::assertSame(
+            ['Haemoglobin', 'White cell count'],
+            array_column($loss[0]['fields'], 'field_name'),
+        );
+    }
+
+    public function test_a_wiped_test_is_restored_exactly_as_it_was(): void
+    {
+        $id = $this->addTest('Full blood count', fields: [
+            ['field_name' => 'Haemoglobin', 'result_type' => 'numeric', 'unit' => 'g/dL',
+             'normal_min' => 12.0, 'normal_max' => 16.0],
+            ['field_name' => 'White cell count', 'result_type' => 'numeric', 'unit' => 'cells/µL'],
+        ]);
+
+        $this->hms->execute(
+            'UPDATE hms_lab_test_fields SET is_voided = 1, void_reason = :why, voided_at = :at'
+            . ' WHERE lab_test_id = :id AND is_voided = 0',
+            ['why' => 'Result fields redefined', 'at' => '2026-12-20 09:15:00', 'id' => $id],
+        );
+
+        $this->hms->catalog()->restoreFields($this->admin, $id);
+
+        $fields = $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $id)['fields'];
+
+        self::assertSame(['Haemoglobin', 'White cell count'], array_column($fields, 'field_name'));
+
+        // THE DETAIL, not just the names — a repair that lost the unit or the
+        // range would flag a healthy result as abnormal on a printed sheet.
+        self::assertSame('g/dL', (string) $fields[0]['unit']);
+        self::assertSame(12.0, (float) $fields[0]['normal_min']);
+        self::assertSame(16.0, (float) $fields[0]['normal_max']);
+        self::assertSame('numeric', (string) $fields[1]['result_type']);
+
+        // The old rows stay voided. Results already reported point at them and
+        // snapshot their name, unit and range, so history still reads right.
+        self::assertSame(
+            2,
+            (int) $this->hms->rows(
+                'SELECT COUNT(*) AS n FROM hms_lab_test_fields WHERE lab_test_id = :id AND is_voided = 1',
+                ['id' => $id],
+            )[0]['n'],
+        );
+
+        // And it is reportable again, which is the whole point.
+        self::assertSame([], $this->hms->catalog()->fieldLoss($this->admin));
+    }
+
+    public function test_restoring_a_test_that_already_has_fields_is_refused(): void
+    {
+        // Replacing a working set with an older generation would be the bug
+        // again, in reverse: it would undo a deliberate redefinition.
+        $id = $this->addTest('Malaria slide', fields: [
+            ['field_name' => 'Parasites seen', 'result_type' => 'boolean'],
+        ]);
+
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessageMatches('/already has result fields/i');
+
+        $this->hms->catalog()->restoreFields($this->admin, $id);
+    }
+
+    public function test_only_the_last_generation_of_voided_fields_comes_back(): void
+    {
+        // A test legitimately redefined, then wiped. Restoring must return what
+        // it had LAST — not everything it has ever had.
+        $id = $this->addTest('Urinalysis', fields: [
+            ['field_name' => 'Old field', 'result_type' => 'text'],
+        ]);
+
+        $this->hms->catalog()->update($this->admin, CatalogKind::LabTest, $id, ['fields' => [
+            ['field_name' => 'Protein', 'result_type' => 'text'],
+            ['field_name' => 'Glucose', 'result_type' => 'text'],
+        ]]);
+
+        // Now the wipe, voiding only what is currently live.
+        $this->hms->execute(
+            'UPDATE hms_lab_test_fields SET is_voided = 1, void_reason = :why, voided_at = :at'
+            . ' WHERE lab_test_id = :id AND is_voided = 0',
+            ['why' => 'Result fields redefined', 'at' => '2026-12-21 11:00:00', 'id' => $id],
+        );
+
+        $this->hms->catalog()->restoreFields($this->admin, $id);
+
+        $names = array_column(
+            $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $id)['fields'],
+            'field_name',
+        );
+
+        // IN THE ADMINISTRATOR'S OWN ORDER, not alphabetical: `sort_order` is
+        // carried through the restore, so a sheet prints its fields the way
+        // somebody arranged them rather than the way the alphabet does.
+        self::assertSame(['Protein', 'Glucose'], $names, '"Old field" was replaced on purpose and must stay gone');
+    }
+    public function test_an_edit_that_does_not_mention_fields_leaves_them_alone(): void
+    {
+        // The other half of the rule, and the reason the guard tests `=== []`
+        // rather than "empty": an edit that changes only the PRICE sends no
+        // `fields` key at all, resolves to null, and must not be refused.
+        $id = $this->addTest('Malaria slide', fields: [
+            ['field_name' => 'Parasites seen', 'result_type' => 'boolean'],
+        ]);
+
+        $this->hms->catalog()->update($this->admin, CatalogKind::LabTest, $id, ['price' => 12000]);
+
+        $names = array_column(
+            $this->hms->catalog()->show($this->admin, CatalogKind::LabTest, $id)['fields'],
+            'field_name',
+        );
+
+        self::assertSame(['Parasites seen'], $names);
+    }
     public function test_an_imported_lab_test_is_reportable_and_a_rerun_does_not_resurrect_the_default(): void
     {
         $csv = "name,price,sample_type\nTyphoid (Widal),20000,blood\n";

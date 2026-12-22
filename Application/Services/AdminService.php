@@ -11,6 +11,7 @@ use Plugins\Hospital\Application\Context\WriteStamp;
 use Plugins\Hospital\Application\Support\HospitalSettings;
 use Plugins\Hospital\Application\Support\Input;
 use Plugins\Hospital\Application\Support\UnitOfWork;
+use Plugins\Hospital\Domain\Services\BranchDetails;
 use Plugins\Hospital\Domain\Services\ShiftWindow;
 use Plugins\Hospital\Domain\ValueObjects\AccessLevel;
 use Plugins\Hospital\Domain\ValueObjects\Role;
@@ -409,25 +410,26 @@ final readonly class AdminService implements AdminServiceContract
             );
         }
 
-        $code = strtoupper(Input::string($input, 'code', 8));
-
-        if (preg_match('/^[A-Z0-9]{2,8}$/', $code) !== 1) {
-            throw Input::refuse('code', 'Use 2 to 8 letters or digits — it prefixes every printed number.');
-        }
+        // ONE definition of what a branch row looks like, shared with the
+        // platform operator's path — see {@see BranchDetails}. The duplicate
+        // check stays here because it needs the repository, which a Domain
+        // class may not hold.
+        $clean = BranchDetails::clean($input);
+        $code  = $clean['code'];
 
         if ($this->branches->findByCode($code) !== null) {
             throw Input::refuse('code', 'That branch code is already in use.');
         }
 
-        $branchId = $this->work->write($context, 'Creating a branch', function (WriteStamp $stamp) use ($code, $input): string {
+        $branchId = $this->work->write($context, 'Creating a branch', function (WriteStamp $stamp) use ($clean): string {
             $id = Uuid::v4()->value;
 
             $this->branches->insert([
                 'id'        => $id,
-                'code'      => $code,
-                'name'      => Input::string($input, 'name', 160),
-                'address'   => Input::optionalString($input, 'address', 255),
-                'phone'     => Input::optionalString($input, 'phone', 40),
+                'code'      => $clean['code'],
+                'name'      => $clean['name'],
+                'address'   => $clean['address'],
+                'phone'     => $clean['phone'],
                 'is_active' => 1,
             ], $stamp);
 
@@ -507,7 +509,34 @@ final readonly class AdminService implements AdminServiceContract
             }
         }
 
-        if (\array_key_exists('is_active', $changes) && $context->scopeFor('admin') === Scope::Global) {
+        if (\array_key_exists('is_active', $changes)) {
+            // OWNER ONLY, AND REFUSED RATHER THAN IGNORED.
+            //
+            // This used to apply the change for a Global scope and drop it
+            // silently for anybody else. The branch administrator it was aimed
+            // at passes `hms.can:admin,all` — the matrix gives role `admin` an
+            // `A` on module `admin` — so the console drew the control for them,
+            // the service quietly discarded it, and the form reported "Branch
+            // updated." A branch administrator could close a branch, be told it
+            // worked, and leave it open to new work.
+            //
+            // issueBranchSyncKey() throws in exactly this situation, and that
+            // is the right shape: a rule worth enforcing is worth saying out
+            // loud. An operator who is refused goes and finds the owner; an
+            // operator who is ignored does not know there is anything to do.
+            //
+            // Only a DELIBERATE choice gets here. The console omits a field the
+            // operator left untouched (TenantConsole::payload()), so the key is
+            // absent unless somebody actually picked Open or Closed — editing
+            // only the phone number still works for a branch administrator.
+            if ($context->scopeFor('admin') !== Scope::Global) {
+                throw new ServiceException(
+                    'Only an owner can open or close a branch.',
+                    layer: 'service.hospital.admin',
+                    code:  403,
+                );
+            }
+
             $columns['is_active'] = Input::bool($changes, 'is_active', default: true) ? 1 : 0;
         }
 

@@ -91,6 +91,52 @@ final class SyncKeyTest extends TestCase
         $this->hms->admin()->issueBranchSyncKey($admin, $branch);
     }
 
+    public function test_a_branch_admin_is_refused_when_closing_a_branch_not_ignored(): void
+    {
+        // FR-11.3's "Owner only" applied to `is_active` by APPLYING the change
+        // for a Global scope and silently discarding it for anybody else. The
+        // branch administrator it was aimed at passes `hms.can:admin,all` —
+        // the matrix gives role `admin` an `A` on module `admin` — so the
+        // console drew the control for them, the service dropped what they
+        // sent, and the form reported "Branch updated."
+        //
+        // A branch administrator could close a branch, be told it worked, and
+        // leave it open to new work. This test is here so that cannot come
+        // back: the refusal has to be LOUD, the way issueBranchSyncKey()'s is.
+        $this->hms->user('mwanga', [Role::Owner]);
+        $branch = (string) $this->hms->rows("SELECT id FROM hms_branches WHERE code = 'RS'")[0]['id'];
+
+        $admin = $this->hms->user('batte', [Role::Admin]);
+
+        // Still allowed everything that IS theirs — this is a refusal of one
+        // field, not of the screen.
+        $this->hms->admin()->updateBranch($admin, $branch, ['phone' => '0700000111']);
+        self::assertSame(
+            '0700000111',
+            (string) $this->hms->rows("SELECT phone FROM hms_branches WHERE id = '{$branch}'")[0]['phone'],
+        );
+
+        // Not `expectException`: the assertion AFTER this one is the point of
+        // the test, and a test that ends on a thrown exception never reaches
+        // its last line.
+        $refused = false;
+
+        try {
+            $this->hms->admin()->updateBranch($admin, $branch, ['is_active' => false]);
+        } catch (\Throwable $e) {
+            $refused = true;
+            self::assertMatchesRegularExpression('/[Oo]nly an owner/', $e->getMessage());
+        }
+
+        self::assertTrue($refused, 'A branch admin was allowed to close a branch.');
+
+        // AND IT CHANGED NOTHING. A refusal that still wrote would be the same
+        // bug wearing an error message.
+        self::assertSame(
+            1,
+            (int) $this->hms->rows("SELECT is_active FROM hms_branches WHERE id = '{$branch}'")[0]['is_active'],
+        );
+    }
     public function test_a_single_branch_install_may_still_use_the_shared_key(): void
     {
         // The fresh-install path: no branch has been issued a key and there is

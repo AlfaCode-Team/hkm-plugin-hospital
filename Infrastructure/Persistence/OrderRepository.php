@@ -75,6 +75,41 @@ final class OrderRepository extends HospitalRepository
     }
 
     /**
+     * How many open orders are waiting on ONE lab test, across every branch.
+     *
+     * For {@see \Plugins\Hospital\Application\Services\CatalogService::fieldLoss()},
+     * which reports tests that cannot have a result entered. The count is what
+     * turns that report from a tidy-up list into a priority: a test with no
+     * result fields and nothing ordered is a configuration job, and the same
+     * test with four samples already collected is a laboratory that has taken
+     * specimens it cannot report on.
+     *
+     * NOT branch-scoped, deliberately — unlike {@see labOpenCount()}, which
+     * feeds one user's badge. This answers a question about the catalogue,
+     * which is the hospital's and not a branch's, and it is asked by a sweep
+     * running as the machine with no branch of its own.
+     */
+    public function labOpenCountForTest(string $labTestId, array $statuses = self::LAB_OPEN_STATUSES): int
+    {
+        if ($statuses === []) {
+            return 0;
+        }
+
+        return $this->guard('count a test\'s open orders', function () use ($labTestId, $statuses): int {
+            [$names, $statusParams] = self::inClause('st', $statuses);
+
+            $row = $this->db->queryOne(
+                'SELECT COUNT(*) AS total FROM hms_lab_orders o'
+                . ' WHERE o.lab_test_id = :test AND o.is_voided = :live'
+                . '   AND o.status IN (' . $names . ')',
+                ['test' => $labTestId, 'live' => 0] + $statusParams,
+            );
+
+            return (int) ($row['total'] ?? 0);
+        });
+    }
+
+    /**
      * FR-4.1: "a queue of ordered tests with patient, test, requesting doctor
      * and time".
      *
