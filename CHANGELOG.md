@@ -4,6 +4,52 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-22
+
+### Fixed
+
+- **A lab test could be saved with no result fields at all, and then nothing
+  could be reported against it.** The result-fields form is not prefilled and
+  empty rows are dropped from the payload, so opening that screen for an
+  existing test and pressing Save sent an empty field set. `CatalogService::update()`
+  obeyed it: every field was voided and none inserted. "Enter results" then
+  offered an empty "Result field" list and the doctor's order could not be
+  completed. Nothing in the audit log said it had happened.
+
+  `update()` now refuses an empty set with a message the operator can act on.
+  `create()` already guards the same state with `defaultResultFields()`; a
+  silent default here would be worse than a refusal, because the fields it
+  invented would not be the ones the test reports.
+
+- **Closing a branch as a branch administrator said it had worked and had
+  not.** `updateBranch()` dropped `is_active` for anyone without global admin
+  scope and still answered "Branch updated." It now refuses, as
+  `issueBranchSyncKey()` already did in the same situation. The Status control
+  is still drawn for a branch administrator — that is a separate gap in how
+  the console decides what to draw — but the answer is now honest.
+
+### Added
+
+- **`CatalogServiceContract::fieldLoss()` and `::restoreFields()`** — finding
+  and repairing tests damaged before the guard existed. `voidWhere()` only ever
+  writes bookkeeping columns, so every definition survives in the rows.
+  `fieldLoss()` reports each affected test, whether it is recoverable and how
+  many orders are waiting on it that cannot be reported; `restoreFields()`
+  re-applies the last voided generation through `update()`, so the repair takes
+  a real revision, is audited, and branch nodes pull it. Only the most recent
+  void batch comes back, so fields that were legitimately replaced stay gone.
+  `hospital:lab:fields` in the platform plugin drives both.
+
+- **A catalogue edit writes a `catalog.updated` audit line.** Only `create()`
+  audited before, which is why the field wipe left no trace anywhere but
+  `voided_at` on the rows. The line records the shape of the change — the
+  columns touched and a field count — never the definitions themselves; the
+  rows are the record of what they became.
+
+- **`Domain\Services\BranchDetails`** — the one definition of a valid branch
+  row (code pattern, name and address lengths, how a blank phone is stored),
+  shared with the control plane so both paths that create a branch validate
+  identically.
 ## [1.9.0] - 2026-12-20
 
 Everything here answers the change requests written up after the 20 December
